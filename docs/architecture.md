@@ -90,9 +90,9 @@ The publish bundle is deleted and rebuilt on every publish. It is derived state 
 
 ### Feed contents
 
-`app/feedgen.py` builds the RSS feed. Feed, audio, and artwork URLs share one base: `publishing.public_base_url` for export targets (falling back to `podcast.base_url` when it is empty) and `podcast.base_url` for app-hosted targets. `public_feed_url()` in `app/publisher.py` returns the same feed URL, and the UI shows that link.
+`app/feedgen.py` builds the RSS feed. Feed, audio, and artwork URLs share one base. Export targets use `publishing.public_base_url` and fall back to `podcast.base_url` when it is empty. App-hosted targets use `podcast.base_url`. `public_feed_url()` in `app/publisher.py` returns the same feed URL, and the UI links to it.
 
-Each item's `<description>` is HTML: the variant and topic prompt, the research artifact's `## Topic Statement` as plain text (capped at 600 characters), and up to 10 deduplicated http(s) links from `## Source Notes`. A missing research artifact leaves only the prompt line. `<itunes:duration>` is written only when the audio stage has a provider-reported `duration_seconds` (currently Azure batch synthesis); durations are never estimated. Text and attributes are XML-escaped, and characters XML 1.0 does not allow are dropped.
+Each item's `<description>` is HTML. It starts with the variant and topic prompt, adds the research artifact's `## Topic Statement` as plain text capped at 600 characters, then lists up to 10 deduplicated http(s) links from `## Source Notes`. Without a research artifact, only the prompt line remains. The generator writes `<itunes:duration>` only when the audio stage has a provider-reported `duration_seconds`, which today means Azure batch synthesis. It never estimates a duration. It XML-escapes text and attribute values and drops characters that XML 1.0 does not allow.
 
 ## Azure static deploy safety
 
