@@ -131,6 +131,17 @@ def test_script_artifact_normalizes_bullets_and_missing_title(topic, tmp_path, m
     assert script_writer._script_steering_block({}) == "Additional script steering: none"
 
 
+@pytest.mark.parametrize("markdown,spoken", [
+    ("# Title\n\nFirst line\ncontinues.\n\n\n## Label\nSecond.", "First line continues.\n\nSecond."),
+    ("Use **bold**, *em*, __strong__, _em_, `code`, and [a link](https://x.y).", "Use bold, em, strong, em, code, and a link."),
+    ("Keep snake_case_names, 2 * 3 * 4, and a ** b as written.", "Keep snake_case_names, 2 * 3 * 4, and a ** b as written."),
+    ("1. One.\n2) Two.\n+ Three.\n> Quoted.\n2025. Was busy.", "One. Two. Three. Quoted. 2025. Was busy."),
+    ("Before.<!-- note -->\n---\n```\nAfter.\n```\n![chart](c.png)", "Before.\n\nAfter."),
+])
+def test_spoken_text_drops_headings_and_markdown_but_keeps_paragraphs(markdown, spoken):
+    assert script_writer.spoken_text_from_markdown(markdown) == spoken
+
+
 @pytest.mark.parametrize("text,message", [
     ("short", "too short"),
     ("words " * 50, "markdown title"),

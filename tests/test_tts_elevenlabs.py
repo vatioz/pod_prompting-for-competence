@@ -16,7 +16,7 @@ def test_elevenlabs_request_and_atomic_audio_output(tmp_path, monkeypatch, custo
                       timeout_seconds="15", model_id="custom-model", stability="0.1", similarity_boost="0.2",
                       style="0.3", use_speaker_boost=False)
     script = tmp_path / "script.md"
-    script.write_text("# Episode\n\nHello   world.\nSecond paragraph.", encoding="utf-8")
+    script.write_text("# Episode\n\nHello   world.\nStill first.\n\n## Section\n\n**Second** paragraph.", encoding="utf-8")
     output = tmp_path / "nested" / "audio.mp3"
     output.parent.mkdir()
     output.write_bytes(b"previous")
@@ -37,7 +37,7 @@ def test_elevenlabs_request_and_atomic_audio_output(tmp_path, monkeypatch, custo
     assert request.get_header("Content-type") == "application/json"
     assert timeout == (15 if custom else 90)
     payload = json.loads(request.data)
-    assert payload == {"text": "Episode Hello world. Second paragraph.",
+    assert payload == {"text": "Hello world. Still first.\n\nSecond paragraph.",
                        "model_id": "custom-model" if custom else "eleven_multilingual_v2",
                        "voice_settings": {"stability": 0.1 if custom else 0.45,
                                           "similarity_boost": 0.2 if custom else 0.75,

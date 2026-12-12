@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from urllib import parse
+from xml.sax.saxutils import escape, quoteattr
 
-from .script_writer import spoken_text_from_markdown
+from .script_writer import split_spoken_paragraphs, spoken_text_from_markdown
 
 _DEFAULT_WORDS_PER_MINUTE = 150.0
 _OUTPUT_FORMAT_ENUMS = {
@@ -43,11 +45,11 @@ def synthesize_text_to_mp3(spoken_text: str, output_path: Path, tts_config: dict
     if not voice:
         raise RuntimeError("tts.speech_voice is required when tts.provider is set to azure_speech")
 
-    cleaned_text = " ".join(spoken_text.split())
-    if not cleaned_text:
+    paragraphs = split_spoken_paragraphs(spoken_text)
+    if not paragraphs:
         raise RuntimeError("Cannot send empty script text to Azure Speech")
 
-    estimated_minutes = estimate_duration_minutes(cleaned_text)
+    estimated_minutes = estimate_duration_minutes(" ".join(paragraphs))
     max_minutes = float(tts_config.get("speech_sync_max_minutes") or 9.5)
     if estimated_minutes > max_minutes:
         raise RuntimeError(
@@ -64,7 +66,7 @@ def synthesize_text_to_mp3(spoken_text: str, output_path: Path, tts_config: dict
     output_path.parent.mkdir(parents=True, exist_ok=True)
     audio_config = speechsdk.audio.AudioOutputConfig(filename=str(output_path))
     synthesizer = speechsdk.SpeechSynthesizer(speech_config=speech_config, audio_config=audio_config)
-    result = synthesizer.speak_text_async(cleaned_text).get()
+    result = synthesizer.speak_ssml_async(build_ssml(paragraphs, voice)).get()
 
     if result.reason == speechsdk.ResultReason.SynthesizingAudioCompleted:
         if not output_path.exists():
@@ -90,6 +92,20 @@ def synthesize_text_to_mp3(spoken_text: str, output_path: Path, tts_config: dict
         raise RuntimeError(f"Azure Speech synthesis canceled ({reason}){extra}")
 
     raise RuntimeError(f"Azure Speech synthesis failed with unexpected result reason: {result.reason}")
+
+
+def build_ssml(paragraphs: list[str], voice: str) -> str:
+    # <p> marks paragraph pauses on standard, DragonHD, and DragonHD Omni voices; <break> is unsupported on Omni.
+    body = "".join(f"<p>{escape(paragraph)}</p>" for paragraph in paragraphs)
+    return (
+        f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang={quoteattr(_voice_locale(voice))}>'
+        f"<voice name={quoteattr(voice)}>{body}</voice></speak>"
+    )
+
+
+def _voice_locale(voice: str) -> str:
+    match = re.match(r"[a-z]{2,3}-[A-Za-z]{2,4}(?=-)", voice, re.IGNORECASE)
+    return match.group(0) if match else "en-US"
 
 
 def estimate_duration_minutes(spoken_text: str) -> float:

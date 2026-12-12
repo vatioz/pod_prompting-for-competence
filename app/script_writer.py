@@ -60,16 +60,60 @@ def validate_script_markdown(script_markdown: str) -> None:
         raise ValueError("Script artifact must contain multiple spoken paragraphs")
 
 
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_HEADING_RE = re.compile(r"^#{1,6}(\s|$)")
+_THEMATIC_BREAK_RE = re.compile(r"^([-*_])(\s*\1){2,}$")
+_CODE_FENCE_RE = re.compile(r"^(```|~~~)")
+_BLOCKQUOTE_RE = re.compile(r"^(>\s?)+")
+_LIST_MARKER_RE = re.compile(r"^([-*+]|\d{1,2}[.)])\s+")
+_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_INLINE_CODE_RE = re.compile(r"`+([^`]+)`+")
+_STRONG_RE = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+_EMPHASIS_STAR_RE = re.compile(r"(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])")
+_EMPHASIS_UNDERSCORE_RE = re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)")
+
+
 def spoken_text_from_markdown(script_markdown: str) -> str:
-    lines = []
-    for raw_line in script_markdown.splitlines():
+    """Return narration text with paragraphs separated by a blank line.
+
+    Headings (including the generated episode title) are structure, not narration, so they are dropped.
+    """
+    paragraphs: list[str] = []
+    current: list[str] = []
+
+    def end_paragraph() -> None:
+        if current:
+            paragraphs.append(" ".join(current))
+            current.clear()
+
+    for raw_line in _HTML_COMMENT_RE.sub("", script_markdown).splitlines():
         line = raw_line.strip()
-        if not line:
+        if not line or _HEADING_RE.match(line) or _THEMATIC_BREAK_RE.match(line) or _CODE_FENCE_RE.match(line):
+            end_paragraph()
             continue
-        line = re.sub(r"^#+\s*", "", line)
-        line = re.sub(r"^[-*]\s+", "", line)
-        lines.append(line)
-    return re.sub(r"\s+", " ", "\n\n".join(lines)).strip()
+        line = _BLOCKQUOTE_RE.sub("", line)
+        line = _LIST_MARKER_RE.sub("", line)
+        line = _strip_inline_markdown(line)
+        line = " ".join(line.split())
+        if line:
+            current.append(line)
+    end_paragraph()
+    return "\n\n".join(paragraphs)
+
+
+def split_spoken_paragraphs(spoken_text: str) -> list[str]:
+    paragraphs = (" ".join(block.split()) for block in re.split(r"\n\s*\n", spoken_text or ""))
+    return [paragraph for paragraph in paragraphs if paragraph]
+
+
+def _strip_inline_markdown(line: str) -> str:
+    line = _IMAGE_RE.sub("", line)
+    line = _LINK_RE.sub(r"\1", line)
+    line = _INLINE_CODE_RE.sub(r"\1", line)
+    line = _STRONG_RE.sub(r"\2", line)
+    line = _EMPHASIS_STAR_RE.sub(r"\1", line)
+    return _EMPHASIS_UNDERSCORE_RE.sub(r"\1", line)
 
 
 def _call_foundry_script(topic: dict, variant_name: str, research_markdown: str, script_config: dict) -> dict:

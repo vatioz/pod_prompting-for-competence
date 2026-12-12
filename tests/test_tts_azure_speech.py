@@ -35,9 +35,9 @@ class _FakeSpeechSynthesizer:
         self.speech_config = speech_config
         self.audio_config = audio_config
 
-    def speak_text_async(self, text):
+    def speak_ssml_async(self, ssml):
         self.__class__.last_call = {
-            'text': text,
+            'ssml': ssml,
             'speech_config': self.speech_config,
             'audio_config': self.audio_config,
         }
@@ -106,6 +106,30 @@ def test_azure_speech_synthesizes_script_to_mp3_via_sdk_endpoint(tmp_path, monke
     assert call['speech_config'].region is None
     assert call['speech_config'].speech_synthesis_voice_name == 'en-US-Ava:DragonHDLatestNeural'
     assert call['speech_config'].output_format == 'Audio24Khz96KBitRateMonoMp3'
+
+
+def test_azure_speech_sends_paragraphs_as_ssml_without_title(tmp_path, monkeypatch):
+    from app import tts_azure_speech
+
+    monkeypatch.setattr(tts_azure_speech, '_load_speechsdk', lambda: _FakeSpeechSdk)
+    script_path = tmp_path / 'script.md'
+    script_path.write_text(
+        '# MCP for Teams — Overview\n\nHello and **welcome**.\nStill the intro.\n\n'
+        '## Section label\n\nCompare <tools> & [resources](https://example.com).\n',
+        encoding='utf-8',
+    )
+
+    tts_azure_speech.synthesize_script_to_mp3(script_path, tmp_path / 'audio.mp3', {
+        'speech_region': 'westus', 'speech_api_key': 'unit-key', 'speech_voice': 'de-DE-Seraphina:DragonHDLatestNeural',
+    })
+
+    assert _FakeSpeechSynthesizer.last_call['ssml'] == (
+        '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="de-DE">'
+        '<voice name="de-DE-Seraphina:DragonHDLatestNeural">'
+        '<p>Hello and welcome. Still the intro.</p>'
+        '<p>Compare &lt;tools&gt; &amp; resources.</p>'
+        '</voice></speak>'
+    )
 
 
 def test_azure_speech_supports_region_only_config(tmp_path, monkeypatch):
@@ -244,7 +268,7 @@ def test_azure_speech_rejects_unsuccessful_sdk_results(tmp_path, monkeypatch, re
             output.write_bytes(content)
         return SimpleNamespace(get=lambda: _FakeSynthesisResult(reason, details))
 
-    monkeypatch.setattr(_FakeSpeechSynthesizer, "speak_text_async", speak)
+    monkeypatch.setattr(_FakeSpeechSynthesizer, "speak_ssml_async", speak)
     monkeypatch.setattr(tts_azure_speech, "_load_speechsdk", lambda: _FakeSpeechSdk)
     with pytest.raises(RuntimeError, match=message):
         tts_azure_speech.synthesize_text_to_mp3("hello", output, {

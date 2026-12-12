@@ -6,7 +6,7 @@ import os
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from .script_writer import spoken_text_from_markdown
+from .script_writer import split_spoken_paragraphs, spoken_text_from_markdown
 
 
 def synthesize_script_to_mp3(script_path: Path, output_path: Path, tts_config: dict) -> dict:
@@ -22,7 +22,8 @@ def synthesize_text_to_mp3(spoken_text: str, output_path: Path, tts_config: dict
         raise RuntimeError("ElevenLabs API key (ELEVENLABS_API_KEY) is required when tts.provider is set to elevenlabs")
     if not voice_id:
         raise RuntimeError("tts.voice_id is required when tts.provider is set to elevenlabs")
-    cleaned_text = " ".join(spoken_text.split())
+    # Keep paragraph breaks as blank lines; <break> tags don't work on Eleven v3/v4 and destabilize long text.
+    cleaned_text = "\n\n".join(split_spoken_paragraphs(spoken_text))
     if not cleaned_text:
         raise RuntimeError("Cannot send empty script text to ElevenLabs")
 
