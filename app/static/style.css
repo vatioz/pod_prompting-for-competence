@@ -240,6 +240,10 @@ button.danger {
   margin: 0;
 }
 
+.variant-actions {
+  margin: 10px 0 0;
+}
+
 .status {
   display: inline-block;
   padding: 2px 8px;
@@ -258,6 +262,7 @@ button.danger {
 
 .status-ui-warn,
 .status-processing,
+.status-requested,
 .status-queued {
   background: rgba(251, 191, 36, 0.18);
   color: var(--warn);

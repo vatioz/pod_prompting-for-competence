@@ -89,6 +89,7 @@ If `publishing.deploy_enabled: true`, it also uploads that bundle to Azure Blob 
 
 Important:
 - `publishing.auto_publish: true` means a generated episode will immediately enter the publishing step
+- with `publishing.auto_publish: false`, a generated variant waits in the `generated` state. Its card shows a Publish button, and clicking it queues that variant for publishing
 - if `publishing.target` is `azure_static` and `publishing.deploy_enabled` is true, the app needs `AZURE_STORAGE_CONNECTION_STRING`
 - deploying **deletes** remote files under `publishing.azure_path_prefix` that are not part of the current bundle, so the published site matches local state — always set a prefix, and never point it at a container holding unrelated content
 - for local-only work, the easiest path is to switch to an app-hosted target or set `publishing.deploy_enabled: false`

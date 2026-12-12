@@ -68,6 +68,11 @@
                       <p class="stage-error">{{ variant.publish.error }}</p>
                     {% endif %}
                   </div>
+                  {% if manual_publish and variant.status == 'generated' and variant.publish.status != 'requested' %}
+                    <form class="variant-actions" method="post" action="{{ url_for('publish_variant_route', topic_id=topic.id, variant_name=variant_name) }}" data-async="true">
+                      <button type="submit">Publish</button>
+                    </form>
+                  {% endif %}
                 </section>
               {% endif %}
             {% endfor %}

@@ -381,7 +381,7 @@ def web_app(tmp_path, monkeypatch):
     app.config["WORKER"].stop()
 
 
-@pytest.mark.parametrize("action", ["retry", "unpublish"])
+@pytest.mark.parametrize("action", ["retry", "unpublish", "variants/overview/publish"])
 def test_unknown_topic_actions_return_not_found(web_app, action):
     app, _ = web_app
     with app.test_client() as client:
@@ -415,6 +415,54 @@ def test_retry_route_wakes_worker_and_preserves_research_when_possible(web_app, 
     updated = modules["storage"].get_topic(topic["id"])
     assert updated["research"]["status"] == "queued"
     assert updated["research"]["error"] is None
+
+
+def _create_generated_topic(modules):
+    topic = modules["storage"].create_topic("Manual publish", True, False)
+    modules["storage"].update_topic(topic["id"], lambda item: item["variants"]["overview"].update(status="generated"))
+    return topic
+
+
+@pytest.mark.parametrize("async_request", [False, True])
+def test_publish_route_requests_publish_and_wakes_worker(web_app, monkeypatch, async_request):
+    app, modules = web_app
+    topic = _create_generated_topic(modules)
+    wakes = []
+    monkeypatch.setattr(app.config["WORKER"], "wake", lambda: wakes.append(True))
+    response = app.test_client().post(
+        f"/topics/{topic['id']}/variants/overview/publish",
+        headers={"X-Requested-With": "XMLHttpRequest"} if async_request else {},
+    )
+    assert response.status_code == (204 if async_request else 302)
+    assert wakes == [True]
+    assert modules["storage"].get_topic(topic["id"])["variants"]["overview"]["publish"]["status"] == "requested"
+
+
+@pytest.mark.parametrize("variant_name", ["overview", "deep_dive", "unknown"])
+def test_publish_route_rejects_variants_that_are_not_generated(web_app, variant_name):
+    app, modules = web_app
+    topic = modules["storage"].create_topic("Not ready", True, False)
+    response = app.test_client().post(f"/topics/{topic['id']}/variants/{variant_name}/publish")
+    assert response.status_code == 409
+    assert modules["storage"].get_topic(topic["id"])["variants"]["overview"]["publish"]["status"] == "queued"
+
+
+def test_publish_button_shows_only_for_generated_variants_when_auto_publish_is_off(web_app):
+    app, modules = web_app
+    topic = _create_generated_topic(modules)
+    action = f'action="/topics/{topic["id"]}/variants/overview/publish"'
+    client = app.test_client()
+
+    assert action in client.get("/ui/topics").get_data(as_text=True)
+
+    app.config["APP_CONFIG"]["publishing"]["auto_publish"] = True
+    assert action not in client.get("/ui/topics").get_data(as_text=True)
+
+    app.config["APP_CONFIG"]["publishing"]["auto_publish"] = False
+    modules["storage"].request_publish(topic["id"], "overview")
+    body = client.get("/ui/topics").get_data(as_text=True)
+    assert action not in body
+    assert "status-requested" in body
 
 
 def test_synchronous_unpublish_redirects_and_rebuilds_feed(web_app):

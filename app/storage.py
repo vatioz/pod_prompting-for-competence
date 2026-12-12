@@ -279,6 +279,18 @@ def unpublish_topic(topic_id: str) -> dict | None:
     return update_topic(topic_id, apply)
 
 
+def request_publish(topic_id: str, variant_name: str) -> dict | None:
+    """Ask the worker to publish a generated variant. Used when auto-publish is off."""
+
+    def apply(topic: dict) -> None:
+        variant = topic["variants"].get(variant_name)
+        if not variant or not variant.get("enabled") or variant.get("status") != "generated":
+            raise ValueError(f"Only a generated variant can be published: {variant_name}")
+        variant["publish"].update(status="requested", error=None)
+
+    return update_topic(topic_id, apply)
+
+
 def recompute_topic_status(topic: dict) -> str:
     if (topic.get("research") or {}).get("status") == "failed":
         return "failed"
