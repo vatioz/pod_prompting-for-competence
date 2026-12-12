@@ -114,7 +114,7 @@ Main sections in that file:
 - `batch` - always uses the batch synthesis REST API, which has no 10-minute cap.
 - `auto` (default) - real-time up to `speech_sync_max_minutes`, batch above it.
 
-HD voices (`...:DragonHD...`) only work in real time. When `speech_voice` is an HD voice, set `speech_batch_voice` to a standard neural voice for long episodes. `speech_batch_poll_seconds` and `speech_batch_timeout_minutes` control how the worker waits for a batch job. If the wait times out, retrying the episode resumes the same job instead of starting a new one.
+HD voices (`...:DragonHD...`) only work in real time. When `speech_voice` is an HD voice, set `speech_batch_voice` to a standard neural voice for long episodes, for example `en-US-AvaMultilingualNeural`. `speech_batch_poll_seconds` and `speech_batch_timeout_minutes` control how the worker waits for a batch job. If the wait times out, retrying the episode resumes the same job instead of starting a new one.
 
 Prompt templates are loaded from the runtime prompt files:
 - `runtime/config/prompts/research_prompt.txt`
