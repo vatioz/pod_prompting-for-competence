@@ -322,6 +322,19 @@ def _results_zip(files):
     return buffer.getvalue()
 
 
+def _http_error(code, body=b""):
+    import io
+    from urllib.error import HTTPError
+
+    return HTTPError("https://unit", code, "error", {}, io.BytesIO(body))
+
+
+def _url_error():
+    from urllib.error import URLError
+
+    return URLError("dns down")
+
+
 def _not_found():
     import io
     from urllib.error import HTTPError
@@ -432,6 +445,11 @@ def test_azure_speech_batch_job_id_is_stable_per_request(tmp_path, monkeypatch):
     ({}, [("GET", {"status": "Succeeded"})], "without a result URL"),
     ({}, [("GET", _SUCCEEDED), ("GET", _results_zip({"0001.debug.json": "{}"}))], "did not contain an audio file"),
     ({}, [("GET", _SUCCEEDED), ("GET", b"not a zip")], "not a ZIP archive"),
+    ({}, [("GET", _SUCCEEDED), ("GET", _results_zip({"0001.mp3": b""}))], "returned an empty audio file"),
+    ({}, [("GET", _SUCCEEDED), ("GET", _http_error(403, b"expired"))], "Downloading Azure Speech batch job pod-\\w+ results failed"),
+    ({}, [("GET", _url_error())], "batch GET request failed: dns down"),
+    ({}, [("GET", _not_found()), ("PUT", {"status": "Failed"})], "job pod-\\w+ failed$"),
+    ({}, [("GET", _not_found()), ("PUT", {"status": "Failed", "error": "quota exceeded"})], "failed: quota exceeded"),
 ])
 def test_azure_speech_batch_failures_do_not_write_audio(tmp_path, monkeypatch, overrides, responses, message):
     from app import tts_azure_speech
@@ -452,3 +470,16 @@ def test_azure_speech_batch_reports_http_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(tts_azure_speech, "urlopen", _FakeBatchApi([("GET", _not_found()), ("PUT", error)]))
     with pytest.raises(RuntimeError, match="batch PUT failed with HTTP 400: .*inputs is required"):
         tts_azure_speech.synthesize_text_to_mp3("Hello.", tmp_path / "audio.mp3", _BATCH_CONFIG)
+
+def test_azure_speech_batch_keeps_audio_when_job_cleanup_fails(tmp_path, monkeypatch, caplog):
+    from app import tts_azure_speech
+
+    api = _FakeBatchApi([("GET", _SUCCEEDED), ("GET", _RESULTS), ("DELETE", _http_error(500, b"busy"))])
+    monkeypatch.setattr(tts_azure_speech, "urlopen", api)
+    output = tmp_path / "audio.mp3"
+
+    meta = tts_azure_speech.synthesize_text_to_mp3("Hello.", output, _BATCH_CONFIG)
+
+    assert output.read_bytes() == b"ID3batch-audio"
+    assert meta["duration_seconds"] == 61.234
+    assert "Could not delete Azure Speech batch job" in caplog.text
