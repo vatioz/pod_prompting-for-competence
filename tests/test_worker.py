@@ -239,3 +239,38 @@ def test_worker_reports_missing_topic(pipeline):
     worker, _, _ = pipeline
     with pytest.raises(LookupError, match="Topic not found: missing"):
         worker._process_topic("missing")
+
+
+def test_generated_variants_wait_for_a_publish_request_without_spinning(pipeline, monkeypatch):
+    worker, calls, topic = pipeline
+    assert worker.process_once() is True
+    assert storage.get_topic(topic["id"])["status"] == "generated"
+    saves = []
+    save_state = storage.save_state
+    monkeypatch.setattr(storage, "save_state", lambda state: (saves.append(True), save_state(state)))
+
+    assert worker.process_once() is False
+    assert saves == []
+
+    storage.request_publish(topic["id"], "deep_dive")
+    assert worker.process_once() is True
+    assert worker.process_once() is False
+    updated = storage.get_topic(topic["id"])
+    assert updated["variants"]["deep_dive"]["status"] == "exported"
+    assert updated["variants"]["deep_dive"]["publish"]["status"] == "done"
+    assert updated["variants"]["overview"]["status"] == "generated"
+    assert calls == {"research": [topic["id"]], "script": ["overview", "deep_dive"], "audio": ["overview", "deep_dive"]}
+
+
+def test_publish_request_does_not_rerun_a_failed_sibling(pipeline):
+    worker, calls, topic = pipeline
+    worker.process_once()
+    worker._mark_variant_stage_failed(topic["id"], "overview", stage_name="audio", error="unit tts failure")
+    storage.request_publish(topic["id"], "deep_dive")
+
+    assert worker.process_once() is True
+    assert worker.process_once() is False
+    updated = storage.get_topic(topic["id"])
+    assert updated["variants"]["overview"]["status"] == "failed"
+    assert updated["variants"]["deep_dive"]["status"] == "exported"
+    assert calls["audio"] == ["overview", "deep_dive"]

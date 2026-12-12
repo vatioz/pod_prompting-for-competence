@@ -55,13 +55,24 @@ class DummyWorker:
         for topic in state["topics"]:
             if topic.get("deleted"):
                 continue
-            if topic["status"] in {"queued", "processing", "generated"} or any(
-                variant["enabled"] and variant["status"] in {"queued", "processing", "generated"}
-                for variant in topic["variants"].values()
+            if topic["status"] in {"queued", "processing"} or any(
+                self._variant_needs_work(variant) for variant in topic["variants"].values()
             ):
                 self._process_topic(topic["id"])
                 return True
         return False
+
+    def _variant_needs_work(self, variant: dict) -> bool:
+        # A generated variant is finished unless it is going to be published. Failed variants
+        # wait for an explicit Retry, so a publish request never re-runs a broken sibling.
+        if not variant["enabled"]:
+            return False
+        if variant["status"] == "generated":
+            return self._publish_wanted(variant)
+        return variant["status"] in {"queued", "processing"}
+
+    def _publish_wanted(self, variant: dict) -> bool:
+        return self._auto_publish_enabled() or variant["publish"]["status"] == "requested"
 
     def _process_topic(self, topic_id: str) -> None:
         def start(topic: dict) -> None:
@@ -77,10 +88,11 @@ class DummyWorker:
             research_text = research_path.read_text(encoding="utf-8")
             for variant_name in ["overview", "deep_dive"]:
                 variant = _read(topic_id)["variants"][variant_name]
-                if not variant["enabled"] or variant["status"] in {"exported", "published"}:
+                if not self._variant_needs_work(variant):
                     continue
+                publish_wanted = self._publish_wanted(variant)
                 self._run_variant_generation(topic_id, variant_name, research_text)
-                if self._auto_publish_enabled():
+                if publish_wanted:
                     publish_topic_variant(topic_id=topic_id, variant_name=variant_name, config=self.config)
                 _update(topic_id, refresh_status)
             _update(topic_id, refresh_status)

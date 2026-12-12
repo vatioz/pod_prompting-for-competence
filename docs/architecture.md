@@ -23,7 +23,9 @@ submit topic  ->  research  ->  script  ->  TTS  ->  publish
 3. constructs and starts the worker thread
 4. rebuilds publish outputs so a feed exists immediately
 
-The worker (`app/worker.py`) runs as a daemon thread. It polls every `worker.poll_seconds` and is woken immediately by an event after submit or retry. It processes one topic per iteration and loops without sleeping while work remains.
+The worker (`app/worker.py`) runs as a daemon thread. It polls every `worker.poll_seconds` and is woken immediately by an event after submit, retry, or a publish request. It processes one topic per iteration and loops without sleeping while work remains.
+
+Work means a topic or enabled variant in `queued` or `processing`, or a `generated` variant that should be published. A generated variant counts only when `publishing.auto_publish` is true or its publish stage is `requested`. With auto-publish off, the Publish button on the variant card posts to `/topics/<id>/variants/<name>/publish`, which sets that status and wakes the worker. Failed variants are not work. They wait until Retry queues them again.
 
 Because the worker shares the Flask process, running multiple app replicas against the same runtime directory is not supported. See [Concurrent writes](#concurrent-writes) for why.
 
@@ -94,7 +96,7 @@ Credentials come only from a connection string in the env var named by `publishi
 
 Each topic holds `id`, `slug`, `prompt`, `status`, `deleted`, timestamps, `last_error`, `user_inputs`, a `research` stage dict, and a `variants` dict. Each variant holds `enabled`, `status`, and separate `script`, `audio`, and `publish` stage dicts, each with its own `status` and `error`.
 
-Stage statuses: `queued`, `processing`, `done`, `failed`.
+Stage statuses: `queued`, `processing`, `done`, `failed`. The publish stage can also be `requested`, set by the Publish button when auto-publish is off.
 Variant statuses: `queued`, `processing`, `generated`, `exported`, `published`, `failed`, `disabled`.
 
 Topic status is derived from its variants via `recompute_topic_status()` rather than being set independently.

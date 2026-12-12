@@ -7,7 +7,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 
 from .config import GENERATED_AUDIO_DIR, GENERATED_FEED_PATH, GENERATED_IMAGES_DIR, ensure_runtime_dirs, load_config
 from .publisher import rebuild_publish_outputs, rebuild_publish_outputs_and_maybe_deploy
-from .storage import create_topic, list_topics, retry_topic, unpublish_topic
+from .storage import create_topic, list_topics, request_publish, retry_topic, unpublish_topic
 from .worker import DummyWorker
 
 
@@ -44,8 +44,11 @@ def create_app() -> Flask:
     def _wants_async_response() -> bool:
         return request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
+    def _manual_publish() -> bool:
+        return not config["publishing"]["auto_publish"]
+
     def _topics_fragment_response():
-        return render_template("_topics_list.html", topics=_recent_topics())
+        return render_template("_topics_list.html", topics=_recent_topics(), manual_publish=_manual_publish())
 
     def _render_index(*, validation_error: str | None = None, form_values: dict | None = None, status_code: int = 200):
         defaults = {
@@ -62,6 +65,7 @@ def create_app() -> Flask:
                 config=config,
                 poll_interval_seconds=POLL_INTERVAL_SECONDS,
                 topics=_recent_topics(),
+                manual_publish=_manual_publish(),
                 validation_error=validation_error,
                 form_values=defaults,
             ),
@@ -108,6 +112,19 @@ def create_app() -> Flask:
     @app.post("/topics/<topic_id>/retry")
     def retry_topic_route(topic_id: str):
         updated = retry_topic(topic_id)
+        if not updated:
+            abort(404)
+        app.config["WORKER"].wake()
+        if _wants_async_response():
+            return ("", 204)
+        return redirect(url_for("index"))
+
+    @app.post("/topics/<topic_id>/variants/<variant_name>/publish")
+    def publish_variant_route(topic_id: str, variant_name: str):
+        try:
+            updated = request_publish(topic_id, variant_name)
+        except ValueError as exc:
+            abort(409, description=str(exc))
         if not updated:
             abort(404)
         app.config["WORKER"].wake()
