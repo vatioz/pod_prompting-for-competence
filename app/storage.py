@@ -6,6 +6,7 @@ from pathlib import Path
 import os
 import re
 import tempfile
+import threading
 import uuid
 
 import yaml
@@ -13,6 +14,11 @@ import yaml
 from .config import TOPICS_PATH
 
 DEFAULT_STATE = {"topics": []}
+
+# Serializes load-modify-save cycles between the web request threads and the worker
+# thread. It only covers this process: a second app or worker process sharing the same
+# topics.yaml can still overwrite updates. Never hold it across network calls.
+_STATE_LOCK = threading.RLock()
 
 
 def utc_now_iso() -> str:
@@ -101,11 +107,19 @@ def create_topic(prompt: str, overview: bool, deep_dive: bool, script_steering: 
     if not overview and not deep_dive:
         raise ValueError("Select at least one episode variant")
 
-    state = load_state()
-    next_episode_number = max((int(item["episode_number"]) for item in state["topics"]), default=0) + 1
-    topic = {
+    with _STATE_LOCK:
+        state = load_state()
+        next_episode_number = max((int(item["episode_number"]) for item in state["topics"]), default=0) + 1
+        normalized = _normalize_topic(_new_topic(cleaned, next_episode_number, overview, deep_dive, script_steering))
+        state["topics"].append(normalized)
+        save_state(state)
+    return normalized
+
+
+def _new_topic(cleaned: str, episode_number: int, overview: bool, deep_dive: bool, script_steering: str) -> dict:
+    return {
         "id": uuid.uuid4().hex[:10],
-        "episode_number": next_episode_number,
+        "episode_number": episode_number,
         "slug": slugify(cleaned)[:80],
         "prompt": cleaned,
         "user_inputs": {"script_steering": script_steering},
@@ -124,23 +138,25 @@ def create_topic(prompt: str, overview: bool, deep_dive: bool, script_steering: 
             "deep_dive": _new_variant_state(enabled=deep_dive),
         },
     }
-    normalized = _normalize_topic(topic)
-    state["topics"].append(normalized)
-    save_state(state)
-    return normalized
 
 
 def update_topic(topic_id: str, updater) -> dict | None:
-    state = load_state()
-    for idx, topic in enumerate(state["topics"]):
-        if topic["id"] == topic_id:
-            topic_copy = deepcopy(topic)
-            updater(topic_copy)
-            topic_copy["updated_at"] = utc_now_iso()
-            topic_copy = _normalize_topic(topic_copy)
-            state["topics"][idx] = topic_copy
-            save_state(state)
-            return topic_copy
+    """Apply ``updater`` to one topic and save it, serialized with other writers.
+
+    Only the updated topic's ``updated_at`` changes. If ``updater`` raises, nothing is saved.
+    The updater runs while the state lock is held, so it must not make network calls.
+    """
+    with _STATE_LOCK:
+        state = load_state()
+        for idx, topic in enumerate(state["topics"]):
+            if topic["id"] == topic_id:
+                topic_copy = deepcopy(topic)
+                updater(topic_copy)
+                topic_copy["updated_at"] = utc_now_iso()
+                topic_copy = _normalize_topic(topic_copy)
+                state["topics"][idx] = topic_copy
+                save_state(state)
+                return topic_copy
     return None
 
 

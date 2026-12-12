@@ -1,5 +1,6 @@
 from copy import deepcopy
 from pathlib import Path
+import threading
 
 import pytest
 
@@ -52,6 +53,23 @@ def test_topic_lookup_order_deleted_and_missing_updates():
     assert storage.update_topic("missing", lambda _: pytest.fail("updater must not run")) is None
     with pytest.raises(ValueError, match="positive"):
         storage.format_episode_number(0)
+
+
+def test_topic_creation_waits_for_an_update_in_progress():
+    topic = storage.create_topic("first", True, False)
+    created = []
+    writer = threading.Thread(target=lambda: created.append(storage.create_topic("second", True, False)), daemon=True)
+
+    def apply(item):
+        writer.start()
+        writer.join(timeout=0.2)
+        assert writer.is_alive(), "create_topic did not wait for the update in progress"
+        item["last_error"] = "updated while another request waited"
+
+    storage.update_topic(topic["id"], apply)
+    writer.join(timeout=5)
+    assert [item["id"] for item in storage.load_state()["topics"]] == [topic["id"], created[0]["id"]]
+    assert storage.get_topic(topic["id"])["last_error"] == "updated while another request waited"
 
 
 @pytest.mark.parametrize("stage", ["script", "legacy", "none"])

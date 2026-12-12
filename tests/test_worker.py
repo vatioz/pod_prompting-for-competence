@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from app import config, storage, worker as worker_module
@@ -204,3 +206,36 @@ def test_worker_marks_publish_stage_failure_with_upstream_errors_unchanged(pipel
     assert updated["last_error"] == variant["publish"]["error"] == "upload failed"
     assert variant["script"]["error"] is None
     assert variant["audio"]["error"] is None
+
+
+@pytest.mark.parametrize("stage", ["research", "script", "audio"])
+def test_worker_network_stages_leave_other_topics_writable_and_untouched(pipeline, monkeypatch, stage):
+    worker, _, topic = pipeline
+    other = storage.create_topic("Unrelated topic", True, False)
+    state = storage.load_state()
+    next(item for item in state["topics"] if item["id"] == other["id"])["updated_at"] = "2026-01-01T00:00:00+00:00"
+    storage.save_state(state)
+    function = {"research": "generate_research_markdown", "script": "generate_script_markdown", "audio": "synthesize_script_to_mp3"}[stage]
+    stage_call = getattr(worker_module, function)
+    created = []
+
+    def submit_during_stage(*args, **kwargs):
+        writer = threading.Thread(target=lambda: created.append(storage.create_topic("Submitted mid-stage", True, False)), daemon=True)
+        writer.start()
+        writer.join(timeout=5)
+        assert not writer.is_alive(), f"state lock was held during the {stage} call"
+        return stage_call(*args, **kwargs)
+
+    monkeypatch.setattr(worker_module, function, submit_during_stage)
+    worker._process_topic(topic["id"])
+
+    topics = {item["id"]: item for item in storage.load_state()["topics"]}
+    assert topics[topic["id"]]["status"] == "generated"
+    assert topics[other["id"]]["updated_at"] == "2026-01-01T00:00:00+00:00"
+    assert created and all(topics[item["id"]] == item for item in created)
+
+
+def test_worker_reports_missing_topic(pipeline):
+    worker, _, _ = pipeline
+    with pytest.raises(LookupError, match="Topic not found: missing"):
+        worker._process_topic("missing")

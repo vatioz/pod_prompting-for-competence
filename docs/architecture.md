@@ -25,7 +25,7 @@ submit topic  ->  research  ->  script  ->  TTS  ->  publish
 
 The worker (`app/worker.py`) runs as a daemon thread. It polls every `worker.poll_seconds` and is woken immediately by an event after submit or retry. It processes one topic per iteration and loops without sleeping while work remains.
 
-Because the worker shares the Flask process, running multiple app replicas against the same runtime directory is not supported.
+Because the worker shares the Flask process, running multiple app replicas against the same runtime directory is not supported. See [Concurrent writes](#concurrent-writes) for why.
 
 ## Pipeline stages
 
@@ -98,6 +98,16 @@ Stage statuses: `queued`, `processing`, `done`, `failed`.
 Variant statuses: `queued`, `processing`, `generated`, `exported`, `published`, `failed`, `disabled`.
 
 Topic status is derived from its variants via `recompute_topic_status()` rather than being set independently.
+
+### Concurrent writes
+
+Waitress request threads and the worker thread all write `topics.yaml`. Every write goes through `create_topic()` or `update_topic()` in `app/storage.py`. Each one holds a process-wide lock for its whole load, change, and save cycle, so two writers can't overwrite each other. `update_topic()` changes `updated_at` only on the topic it updates.
+
+The lock is never held during Foundry, speech, or Blob Storage calls. The worker saves before and after each stage, not during it. Publishing marks the variant's publish stage `processing`, rebuilds and deploys the bundle from a snapshot, then saves only that variant's outcome. A topic submitted during a slow upload survives.
+
+New code that changes topic state should do the same: call `update_topic()` with a function that only edits the topic dict, and make network calls between updates.
+
+The lock covers one process. Run exactly one app process (the Waitress server from `scripts/run_app.py`, which also runs the worker) per runtime directory. A second app process or a standalone worker pointed at the same `topics.yaml` can still lose updates. Before splitting the app and worker into separate processes or running replicas, move topic state to a transactional store such as SQLite.
 
 ### Resumability
 
