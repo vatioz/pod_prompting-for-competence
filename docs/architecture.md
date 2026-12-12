@@ -88,6 +88,12 @@ When the target is `azure_static` **and** `publishing.deploy_enabled` is true, t
 
 The publish bundle is deleted and rebuilt on every publish. It is derived state — the source of truth is `runtime/data/topics.yaml` plus the generated artifacts.
 
+### Feed contents
+
+`app/feedgen.py` builds the RSS feed. Feed, audio, and artwork URLs share one base: `publishing.public_base_url` for export targets (falling back to `podcast.base_url` when it is empty) and `podcast.base_url` for app-hosted targets. `public_feed_url()` in `app/publisher.py` returns the same feed URL, and the UI shows that link.
+
+Each item's `<description>` is HTML: the variant and topic prompt, the research artifact's `## Topic Statement` as plain text (capped at 600 characters), and up to 10 deduplicated http(s) links from `## Source Notes`. A missing research artifact leaves only the prompt line. `<itunes:duration>` is written only when the audio stage has a provider-reported `duration_seconds` (currently Azure batch synthesis); durations are never estimated. Text and attributes are XML-escaped, and characters XML 1.0 does not allow are dropped.
+
 ## Azure static deploy safety
 
 `app/azure_static_uploader.py` has guardrails worth knowing about, because it deletes remote blobs:

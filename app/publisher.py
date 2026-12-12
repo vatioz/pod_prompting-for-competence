@@ -28,6 +28,17 @@ def _public_base_url(config: dict) -> str:
     return str(config["podcast"]["base_url"]).rstrip("/")
 
 
+def _feed_base_url(config: dict) -> str:
+    if _publishing_target(config) in EXPORT_TARGETS:
+        return _public_base_url(config)
+    return str(config["podcast"]["base_url"]).rstrip("/")
+
+
+def public_feed_url(config: dict) -> str:
+    """Return the URL listeners subscribe to for the active publishing target."""
+    return f"{_feed_base_url(config)}/feed.xml"
+
+
 def _deploy_enabled(config: dict) -> bool:
     return bool(config.get("publishing", {}).get("deploy_enabled"))
 
@@ -95,7 +106,7 @@ def rebuild_publish_outputs(config: dict, *, state: dict | None = None) -> dict:
         artwork_info = _sync_show_artwork(config, bundle_dir / "images")
         for _, _, _, audio_file in item_rows:
             shutil.copyfile(audio_file, audio_dir / audio_file.name)
-        base_url = _public_base_url(config)
+        base_url = _feed_base_url(config)
         feed_path = regenerate_feed(base_url, config["podcast"], state=state, output_path=bundle_dir / "feed.xml")
         regenerate_feed(base_url, config["podcast"], state=state, output_path=GENERATED_FEED_PATH)
         return {
@@ -106,7 +117,7 @@ def rebuild_publish_outputs(config: dict, *, state: dict | None = None) -> dict:
             "artwork": artwork_info,
         }
     if target in APP_HOSTED_TARGETS:
-        base_url = str(config["podcast"]["base_url"]).rstrip("/")
+        base_url = _feed_base_url(config)
         artwork_info = _sync_show_artwork(config, GENERATED_IMAGES_DIR)
         feed_path = regenerate_feed(base_url, config["podcast"], state=state, output_path=GENERATED_FEED_PATH)
         return {
@@ -158,7 +169,7 @@ def publish_topic_variant(topic_id: str, variant_name: str, config: dict) -> dic
         raise LookupError(f"Topic not found: {topic_id}")
 
     try:
-        base_url = _public_base_url(config) if target in EXPORT_TARGETS else str(config["podcast"]["base_url"]).rstrip("/")
+        base_url = _feed_base_url(config)
         public_url = f"{base_url}/audio/{checked['audio_file'].name}"
         completed_at = utc_now_iso()
 
