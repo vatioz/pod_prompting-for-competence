@@ -980,9 +980,9 @@ def test_worker_can_use_azure_speech_for_audio(tmp_path, monkeypatch):
             self.speech_config = speech_config
             self.audio_config = audio_config
 
-        def speak_text_async(self, text):
+        def speak_ssml_async(self, ssml):
             self.__class__.last_call = {
-                "text": text,
+                "ssml": ssml,
                 "speech_config": self.speech_config,
                 "audio_config": self.audio_config,
             }

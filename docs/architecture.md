@@ -68,6 +68,8 @@ Optional per-topic steering text entered in the UI is stored on the topic as `us
 
 Any other value raises `Unsupported tts.provider`.
 
+Before synthesis, `spoken_text_from_markdown()` in `app/script_writer.py` turns the script into narration text. It drops all headings, including the generated episode title, along with HTML comments, horizontal rules, code fences, and images. It strips list markers, blockquotes, emphasis, inline code, and link syntax but keeps their text. Paragraphs stay separated by blank lines. Azure Speech receives SSML with one `<p>` element per paragraph, which standard, DragonHD, and DragonHD Omni voices all support. ElevenLabs receives the paragraphs separated by blank lines, because `<break>` tags don't work on Eleven v3 and v4.
+
 ### Publish
 
 `app/publisher.py` supports two families of targets:
