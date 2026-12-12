@@ -14,7 +14,7 @@ Implemented:
 - topic queue and recent-topic UI
 - research generation with Azure OpenAI / Azure Foundry Responses API plus web search
 - script generation from prompt templates
-- MP3 synthesis with Azure Speech
+- MP3 synthesis with Azure Speech, real-time for short scripts and batch synthesis for long ones
 - MP3 synthesis with ElevenLabs
 - publish bundle rebuilds under the runtime directory
 - optional Azure Static Website upload with stale-file cleanup scoped to a configured prefix
@@ -106,6 +106,15 @@ Main sections in that file:
 - `tts` - provider and provider-specific settings
 - `publishing` - app-hosted vs Azure export/deploy behavior
 - `ui` - recent topic list size
+
+### Azure Speech modes
+
+`tts.mode` controls how `tts.provider: azure_speech` synthesizes audio:
+- `sync` - real-time synthesis through the Speech SDK. Scripts estimated longer than `speech_sync_max_minutes` are rejected, because the real-time API caps output at 10 minutes.
+- `batch` - always uses the batch synthesis REST API, which has no 10-minute cap.
+- `auto` (default) - real-time up to `speech_sync_max_minutes`, batch above it.
+
+HD voices (`...:DragonHD...`) only work in real time. When `speech_voice` is an HD voice, set `speech_batch_voice` to a standard neural voice for long episodes. `speech_batch_poll_seconds` and `speech_batch_timeout_minutes` control how the worker waits for a batch job. If the wait times out, retrying the episode resumes the same job instead of starting a new one.
 
 Prompt templates are loaded from the runtime prompt files:
 - `runtime/config/prompts/research_prompt.txt`

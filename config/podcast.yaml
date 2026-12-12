@@ -32,7 +32,11 @@ script:
   deep_dive_target_minutes: 18
 tts:
   provider: azure_speech
-  mode: sync
+  # Azure Speech mode: sync (real-time, up to speech_sync_max_minutes), batch
+  # (asynchronous batch synthesis API), or auto (sync when the estimate fits,
+  # batch otherwise). HD voices (":DragonHD") are real-time only, so set
+  # speech_batch_voice to a non-HD voice for long episodes.
+  mode: auto
   timeout_seconds: 90
   ffmpeg_path: ffmpeg
   speech_endpoint: ''
@@ -41,6 +45,9 @@ tts:
   speech_voice: ''
   speech_output_format: audio-24khz-96kbitrate-mono-mp3
   speech_sync_max_minutes: 9.5
+  speech_batch_voice: ''
+  speech_batch_poll_seconds: 10
+  speech_batch_timeout_minutes: 30
   azure_openai_endpoint: ''
   azure_openai_api_key_env: AZURE_OPENAI_API_KEY
   azure_openai_model: tts-1-hd

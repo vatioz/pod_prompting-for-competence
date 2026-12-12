@@ -237,7 +237,7 @@ def test_azure_speech_surfaces_sdk_cancellation_details(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("overrides,text,message", [
-    ({"mode": "batch"}, "hello", "not implemented"),
+    ({"mode": "stream"}, "hello", "Unsupported Azure Speech tts.mode"),
     ({"speech_api_key": ""}, "hello", "API key is required"),
     ({"speech_voice": " "}, "hello", "speech_voice is required"),
     ({}, " \n\t ", "empty script"),
@@ -280,7 +280,7 @@ def test_azure_speech_exact_duration_limit_and_unknown_output_format(tmp_path, m
     from app import tts_azure_speech
 
     monkeypatch.setattr(tts_azure_speech, "_load_speechsdk", lambda: _FakeSpeechSdk)
-    config = {"speech_region": "westus", "speech_api_key": "unit-key", "speech_voice": "unit-voice",
+    config = {"mode": "sync", "speech_region": "westus", "speech_api_key": "unit-key", "speech_voice": "unit-voice",
               "speech_sync_max_minutes": 1, "speech_output_format": "sdk-default"}
     output = tmp_path / "audio.mp3"
     meta = tts_azure_speech.synthesize_text_to_mp3("word " * 150, output, config)
@@ -309,3 +309,146 @@ def test_azure_speech_accepts_non_url_endpoint(tmp_path, monkeypatch):
         "speech_endpoint": " local-endpoint/ ", "speech_api_key": "unit-key", "speech_voice": "unit-voice",
     })
     assert _FakeSpeechSynthesizer.last_call["speech_config"].endpoint == "local-endpoint"
+
+
+def _results_zip(files):
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def _not_found():
+    import io
+    from urllib.error import HTTPError
+
+    return HTTPError("https://unit", 404, "Not Found", {}, io.BytesIO(b""))
+
+
+class _FakeBatchApi:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def __call__(self, request, timeout):
+        import io
+        import json
+
+        self.requests.append(request)
+        method, response = self.responses.pop(0)
+        assert request.get_method() == method
+        if isinstance(response, Exception):
+            raise response
+        return io.BytesIO(json.dumps(response).encode() if isinstance(response, dict) else response)
+
+
+_BATCH_CONFIG = {"mode": "batch", "speech_region": "westus", "speech_api_key": "unit-key",
+                 "speech_voice": "en-US-AvaMultilingualNeural", "speech_batch_poll_seconds": 0}
+_RESULT_URL = "https://blob.unit/results.zip?sas=token"
+_SUCCEEDED = {"status": "Succeeded", "outputs": {"result": _RESULT_URL}, "properties": {"durationInMilliseconds": 61234}}
+_RESULTS = _results_zip({"summary.json": '{"results": [{"audioFileName": "0001.mp3"}]}', "0001.mp3": b"ID3batch-audio"})
+
+
+def test_azure_speech_auto_mode_uses_batch_voice_for_long_scripts(tmp_path, monkeypatch):
+    import json
+    from app import tts_azure_speech
+
+    api = _FakeBatchApi([("GET", _not_found()), ("PUT", {"status": "NotStarted"}), ("GET", {"status": "Running"}),
+                         ("GET", _SUCCEEDED), ("GET", _RESULTS), ("DELETE", b"")])
+    monkeypatch.setattr(tts_azure_speech, "urlopen", api)
+    monkeypatch.setattr(tts_azure_speech, "_load_speechsdk", lambda: pytest.fail("batch mode loaded the SDK"))
+    output = tmp_path / "audio.mp3"
+
+    meta = tts_azure_speech.synthesize_text_to_mp3("First paragraph.\n\nSecond & last.", output, {
+        **_BATCH_CONFIG, "mode": "auto", "speech_sync_max_minutes": 0.001,
+        "speech_voice": "en-US-Ava:DragonHDLatestNeural", "speech_batch_voice": "en-US-AvaMultilingualNeural",
+    })
+
+    assert output.read_bytes() == b"ID3batch-audio"
+    assert not output.with_suffix(".mp3.tmp").exists()
+    assert meta == {"provider": "azure_speech", "voice": "en-US-AvaMultilingualNeural", "voice_id": "en-US-AvaMultilingualNeural",
+                    "model": "speech_batch", "segment_count": 1, "bytes": len(b"ID3batch-audio"), "path": str(output),
+                    "duration_seconds": 61.234}
+    job_url = api.requests[0].full_url
+    assert job_url.startswith("https://westus.api.cognitive.microsoft.com/texttospeech/batchsyntheses/pod-")
+    assert job_url.endswith("?api-version=2024-04-01")
+    assert all(request.full_url == job_url for request in api.requests if request.full_url != _RESULT_URL)
+    speech_requests = [request for request in api.requests if request.full_url == job_url]
+    assert all(request.get_header("Ocp-apim-subscription-key") == "unit-key" for request in speech_requests)
+    assert api.requests[4].full_url == _RESULT_URL
+    assert api.requests[4].get_header("Ocp-apim-subscription-key") is None
+    assert json.loads(api.requests[1].data) == {
+        "inputKind": "SSML",
+        "inputs": [{"content": tts_azure_speech.build_ssml(["First paragraph.", "Second & last."], "en-US-AvaMultilingualNeural")}],
+        "properties": {"outputFormat": "audio-24khz-96kbitrate-mono-mp3"},
+    }
+
+
+@pytest.mark.parametrize("existing,expected_methods", [
+    ({"status": "Running"}, ["GET", "GET", "GET", "DELETE"]),
+    ({"status": "Failed"}, ["GET", "DELETE", "PUT", "GET", "DELETE"]),
+])
+def test_azure_speech_batch_resumes_existing_job_and_replaces_failed_one(tmp_path, monkeypatch, existing, expected_methods):
+    from app import tts_azure_speech
+
+    responses = [("GET", existing)]
+    if existing["status"] == "Failed":
+        responses += [("DELETE", b""), ("PUT", _SUCCEEDED)]
+    else:
+        responses += [("GET", _SUCCEEDED)]
+    api = _FakeBatchApi(responses + [("GET", _RESULTS), ("DELETE", b"")])
+    monkeypatch.setattr(tts_azure_speech, "urlopen", api)
+
+    tts_azure_speech.synthesize_text_to_mp3("Hello.", tmp_path / "audio.mp3", _BATCH_CONFIG)
+
+    assert [request.get_method() for request in api.requests] == expected_methods
+    assert len({request.full_url for request in api.requests if request.full_url != _RESULT_URL}) == 1
+
+
+def test_azure_speech_batch_job_id_is_stable_per_request(tmp_path, monkeypatch):
+    from app import tts_azure_speech
+
+    def job_url(text, output_format="audio-24khz-96kbitrate-mono-mp3"):
+        api = _FakeBatchApi([("GET", _SUCCEEDED), ("GET", _RESULTS), ("DELETE", b"")])
+        monkeypatch.setattr(tts_azure_speech, "urlopen", api)
+        tts_azure_speech.synthesize_text_to_mp3(text, tmp_path / "audio.mp3", {**_BATCH_CONFIG, "speech_output_format": output_format})
+        return api.requests[0].full_url
+
+    assert job_url("Hello.") == job_url("Hello.")
+    assert job_url("Hello.") != job_url("Goodbye.")
+    assert job_url("Hello.") != job_url("Hello.", "audio-48khz-192kbitrate-mono-mp3")
+
+
+@pytest.mark.parametrize("overrides,responses,message", [
+    ({"speech_voice": "en-US-Ava:DragonHDLatestNeural"}, [], "HD voices only support real-time synthesis"),
+    ({}, [("GET", _not_found()), ("PUT", {"status": "Running"}), ("GET", {"status": "Failed", "properties": {"error": {"code": "InvalidSsml", "message": "bad voice"}}})],
+     "failed: InvalidSsml bad voice"),
+    ({"speech_batch_timeout_minutes": 0}, [("GET", _not_found()), ("PUT", {"status": "Running"})], "did not finish within speech_batch_timeout_minutes=0"),
+    ({}, [("GET", {"status": "Running"}), ("GET", b"")], "disappeared"),
+    ({}, [("GET", {"status": "Succeeded"})], "without a result URL"),
+    ({}, [("GET", _SUCCEEDED), ("GET", _results_zip({"0001.debug.json": "{}"}))], "did not contain an audio file"),
+    ({}, [("GET", _SUCCEEDED), ("GET", b"not a zip")], "not a ZIP archive"),
+])
+def test_azure_speech_batch_failures_do_not_write_audio(tmp_path, monkeypatch, overrides, responses, message):
+    from app import tts_azure_speech
+
+    monkeypatch.setattr(tts_azure_speech, "urlopen", _FakeBatchApi(responses))
+    output = tmp_path / "audio.mp3"
+    with pytest.raises(RuntimeError, match=message):
+        tts_azure_speech.synthesize_text_to_mp3("Hello.", output, {**_BATCH_CONFIG, **overrides})
+    assert not output.exists()
+
+
+def test_azure_speech_batch_reports_http_errors(tmp_path, monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    from app import tts_azure_speech
+
+    error = HTTPError("https://unit", 400, "Bad Request", {}, io.BytesIO(b'{"error": {"message": "The inputs is required."}}'))
+    monkeypatch.setattr(tts_azure_speech, "urlopen", _FakeBatchApi([("GET", _not_found()), ("PUT", error)]))
+    with pytest.raises(RuntimeError, match="batch PUT failed with HTTP 400: .*inputs is required"):
+        tts_azure_speech.synthesize_text_to_mp3("Hello.", tmp_path / "audio.mp3", _BATCH_CONFIG)
