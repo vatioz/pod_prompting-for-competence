@@ -7,7 +7,7 @@ import shutil
 from .azure_static_uploader import deploy_directory_to_azure_static
 from .config import GENERATED_FEED_PATH, GENERATED_IMAGES_DIR, podcast_artwork_publish_name, resolve_podcast_artwork_source
 from .feedgen import regenerate_feed
-from .storage import load_state, recompute_topic_status, save_state, utc_now_iso
+from .storage import load_state, recompute_topic_status, update_topic, utc_now_iso
 
 
 logger = logging.getLogger(__name__)
@@ -140,15 +140,44 @@ def rebuild_publish_outputs_and_maybe_deploy(config: dict, *, state: dict | None
 
 
 def publish_topic_variant(topic_id: str, variant_name: str, config: dict) -> dict:
-    state = load_state()
+    """Publish one variant without holding the state lock during the deploy.
+
+    The variant is first marked as publishing. The bundle is then rebuilt and deployed from a
+    state snapshot, and only the outcome for this variant is saved afterward, so topics and
+    updates written during a slow upload survive.
+    """
+    target = _publishing_target(config)
+    checked: dict = {}
+
+    def start(topic: dict) -> None:
+        checked["audio_file"] = _publishable_audio_file(topic, variant_name)
+        publish = topic["variants"][variant_name].setdefault("publish", {})
+        publish.update(status="processing", public_url=None, completed_at=None, error=None)
+
+    if update_topic(topic_id, start) is None:
+        raise LookupError(f"Topic not found: {topic_id}")
+
     try:
-        return publish_topic_variant_in_state(state=state, topic_id=topic_id, variant_name=variant_name, config=config)
-    finally:
-        save_state(state)
+        base_url = _public_base_url(config) if target in EXPORT_TARGETS else str(config["podcast"]["base_url"]).rstrip("/")
+        public_url = f"{base_url}/audio/{checked['audio_file'].name}"
+        completed_at = utc_now_iso()
+
+        def succeed(topic: dict) -> None:
+            _mark_publish_succeeded(topic, variant_name, target=target, public_url=public_url, completed_at=completed_at)
+
+        snapshot = load_state()
+        succeed(next(item for item in snapshot["topics"] if item["id"] == topic_id))
+        outputs = rebuild_publish_outputs_and_maybe_deploy(config, state=snapshot, deploy=True)
+    except Exception as exc:
+        update_topic(topic_id, lambda topic: _mark_publish_failed(topic, variant_name, str(exc)))
+        raise
+
+    update_topic(topic_id, succeed)
+    outputs["public_url"] = public_url
+    return outputs
 
 
-def publish_topic_variant_in_state(*, state: dict, topic_id: str, variant_name: str, config: dict) -> dict:
-    topic = next(item for item in state["topics"] if item["id"] == topic_id)
+def _publishable_audio_file(topic: dict, variant_name: str) -> Path:
     variant = topic["variants"][variant_name]
     if not variant.get("enabled"):
         raise RuntimeError(f"Cannot publish disabled variant: {variant_name}")
@@ -158,36 +187,21 @@ def publish_topic_variant_in_state(*, state: dict, topic_id: str, variant_name: 
     audio_file = Path(audio_path)
     if not audio_file.exists():
         raise RuntimeError(f"Cannot publish missing audio file: {audio_file}")
+    return audio_file
 
-    target = _publishing_target(config)
-    publish = variant.setdefault("publish", {})
-    publish["status"] = "processing"
-    publish["public_url"] = None
-    publish["completed_at"] = None
-    publish["error"] = None
-    topic["updated_at"] = utc_now_iso()
 
-    try:
-        base_url = _public_base_url(config) if target in EXPORT_TARGETS else str(config["podcast"]["base_url"]).rstrip("/")
-        publish["public_url"] = f"{base_url}/audio/{audio_file.name}"
-        publish["completed_at"] = utc_now_iso()
-        publish["status"] = "done"
-        publish["error"] = None
-        variant["status"] = "published" if target in APP_HOSTED_TARGETS else "exported"
-        variant.setdefault("audio", {})["status"] = "done"
-        topic["last_error"] = None
-        topic["status"] = recompute_topic_status(topic)
-        topic["updated_at"] = utc_now_iso()
-        outputs = rebuild_publish_outputs_and_maybe_deploy(config, state=state, deploy=True)
-        outputs["public_url"] = publish["public_url"]
-        return outputs
-    except Exception as exc:
-        publish["status"] = "failed"
-        publish["public_url"] = None
-        publish["completed_at"] = None
-        publish["error"] = str(exc)
-        variant["status"] = "failed"
-        topic["status"] = "failed"
-        topic["last_error"] = str(exc)
-        topic["updated_at"] = utc_now_iso()
-        raise
+def _mark_publish_succeeded(topic: dict, variant_name: str, *, target: str, public_url: str, completed_at: str) -> None:
+    variant = topic["variants"][variant_name]
+    variant.setdefault("publish", {}).update(status="done", public_url=public_url, completed_at=completed_at, error=None)
+    variant["status"] = "published" if target in APP_HOSTED_TARGETS else "exported"
+    variant.setdefault("audio", {})["status"] = "done"
+    topic["last_error"] = None
+    topic["status"] = recompute_topic_status(topic)
+
+
+def _mark_publish_failed(topic: dict, variant_name: str, error: str) -> None:
+    variant = topic["variants"][variant_name]
+    variant.setdefault("publish", {}).update(status="failed", public_url=None, completed_at=None, error=error)
+    variant["status"] = "failed"
+    topic["status"] = "failed"
+    topic["last_error"] = error

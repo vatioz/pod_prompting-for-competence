@@ -305,20 +305,21 @@ def test_worker_uses_episode_number_in_artifact_names_and_feed_titles(tmp_path, 
 
 @pytest.mark.parametrize("case,message", [("disabled", "disabled variant"), ("no_audio", "before audio is generated"), ("missing", "missing audio file")])
 def test_publish_preconditions_do_not_mutate_state(tmp_path, case, message):
-    from copy import deepcopy
     from app import config, publisher, storage
 
     topic = storage.create_topic("Publish guardrails", True, False)
-    variant = topic["variants"]["overview"]
-    if case == "disabled":
-        variant["enabled"] = False
-    elif case == "missing":
-        variant["audio"]["path"] = str(tmp_path / "missing.mp3")
-    state = {"topics": [topic]}
-    original = deepcopy(state)
+
+    def prepare(item):
+        variant = item["variants"]["overview"]
+        if case == "disabled":
+            variant["enabled"] = False
+        elif case == "missing":
+            variant["audio"]["path"] = str(tmp_path / "missing.mp3")
+
+    original = storage.update_topic(topic["id"], prepare)
     with pytest.raises(RuntimeError, match=message):
-        publisher.publish_topic_variant_in_state(state=state, topic_id=topic["id"], variant_name="overview", config=config.load_config())
-    assert state == original
+        publisher.publish_topic_variant(topic["id"], "overview", config.load_config())
+    assert storage.get_topic(topic["id"]) == original
 
 
 def test_deployment_failure_is_persisted_for_retry(tmp_path, monkeypatch):
@@ -346,6 +347,42 @@ def test_deployment_failure_is_persisted_for_retry(tmp_path, monkeypatch):
     assert variant["publish"]["public_url"] is None
     assert variant["publish"]["completed_at"] is None
     assert variant["audio"]["status"] == "done"
+
+
+def test_topic_created_during_slow_deploy_survives_publish(tmp_path, monkeypatch):
+    import threading
+    from app import config, publisher, storage
+
+    topic = storage.create_topic("Slow upload", True, False)
+    audio = tmp_path / "001_audio.mp3"
+    audio.write_bytes(b"audio")
+    storage.update_topic(topic["id"], lambda item: item["variants"]["overview"]["audio"].update(path=str(audio), status="done"))
+    cfg = config.load_config()
+    cfg["publishing"].update(target="azure_static", deploy_enabled=True, public_base_url="https://example.com/pod")
+    created = []
+
+    def slow_deploy(**kwargs):
+        assert storage.get_topic(topic["id"])["variants"]["overview"]["publish"]["status"] == "processing"
+        writer = threading.Thread(target=lambda: created.append(storage.create_topic("Queued during upload", True, False)), daemon=True)
+        writer.start()
+        writer.join(timeout=5)
+        assert not writer.is_alive(), "state lock was held during the deploy"
+        return {"remote_feed_url": "https://example.com/pod/feed.xml"}
+
+    monkeypatch.setattr(publisher, "deploy_directory_to_azure_static", slow_deploy)
+    publisher.publish_topic_variant(topic["id"], "overview", cfg)
+
+    topics = {item["id"]: item for item in storage.load_state()["topics"]}
+    assert topics[created[0]["id"]] == created[0]
+    assert topics[topic["id"]]["variants"]["overview"]["status"] == "exported"
+    assert topics[topic["id"]]["variants"]["overview"]["publish"]["status"] == "done"
+
+
+def test_publish_missing_topic_raises():
+    from app import config, publisher
+
+    with pytest.raises(LookupError, match="Topic not found: missing"):
+        publisher.publish_topic_variant("missing", "overview", config.load_config())
 
 
 def test_publish_outputs_reject_unknown_target_and_missing_bundle():
