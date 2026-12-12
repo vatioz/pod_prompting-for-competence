@@ -73,7 +73,7 @@ DEFAULT_CONFIG = {
     },
     "tts": {
         "provider": "azure_speech",
-        "mode": "sync",
+        "mode": "auto",
         "timeout_seconds": 90,
         "ffmpeg_path": "ffmpeg",
         "speech_endpoint": "",
@@ -82,6 +82,9 @@ DEFAULT_CONFIG = {
         "speech_voice": "",
         "speech_output_format": "audio-24khz-96kbitrate-mono-mp3",
         "speech_sync_max_minutes": 9.5,
+        "speech_batch_voice": "",
+        "speech_batch_poll_seconds": 10,
+        "speech_batch_timeout_minutes": 30,
         "azure_openai_endpoint": "",
         "azure_openai_api_key_env": "AZURE_OPENAI_API_KEY",
         "azure_openai_model": "tts-1-hd",

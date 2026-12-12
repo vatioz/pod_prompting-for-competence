@@ -62,13 +62,19 @@ Optional per-topic steering text entered in the UI is stored on the topic as `us
 
 `app/tts_dispatch.py` selects a provider from `tts.provider`:
 
-- `azure_speech` — `app/tts_azure_speech.py`, uses the Azure Speech SDK
+- `azure_speech` — `app/tts_azure_speech.py`, uses the Azure Speech SDK for real-time synthesis and the batch synthesis REST API for long scripts
 - `elevenlabs` — `app/tts_elevenlabs.py`, uses the ElevenLabs HTTP API
 - `azure_openai` — **not implemented**, raises at dispatch time
 
 Any other value raises `Unsupported tts.provider`.
 
 Before synthesis, `spoken_text_from_markdown()` in `app/script_writer.py` turns the script into narration text. It drops all headings, including the generated episode title, along with HTML comments, horizontal rules, code fences, and images. It strips list markers, blockquotes, emphasis, inline code, and link syntax but keeps their text. Paragraphs stay separated by blank lines. Azure Speech receives SSML with one `<p>` element per paragraph, which standard, DragonHD, and DragonHD Omni voices all support. ElevenLabs receives the paragraphs separated by blank lines, because `<break>` tags don't work on Eleven v3 and v4.
+
+Real-time Azure synthesis stops at 10 minutes of audio, so `tts.mode` picks the API. `sync` uses the SDK and rejects scripts estimated longer than `speech_sync_max_minutes`. `batch` always uses batch synthesis. `auto`, the default, uses the SDK up to that limit and batch synthesis above it. HD voices can't be used in batch synthesis, so batch jobs use `speech_batch_voice` when it is set and refuse to run with an HD voice. The batch flow:
+
+- The job ID is a hash of the SSML and output format. If a retry or restart sends the same script again, it finds the existing job and waits on it instead of paying for a second synthesis. A failed job with that ID is deleted and resubmitted.
+- The worker thread polls the job every `speech_batch_poll_seconds` until it succeeds, fails, or exceeds `speech_batch_timeout_minutes`. No state lock is held while it waits.
+- The result ZIP is downloaded from its SAS URL without the Speech key. The audio file is extracted and written atomically, then the job is deleted. The reported `duration_seconds` comes from the job's `durationInMilliseconds`.
 
 ### Publish
 

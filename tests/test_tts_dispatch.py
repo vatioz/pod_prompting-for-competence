@@ -28,7 +28,7 @@ def test_config_defaults_include_multi_provider_tts_fields():
     tts = DEFAULT_CONFIG["tts"]
 
     assert tts["provider"] == "azure_speech"
-    assert tts["mode"] == "sync"
+    assert tts["mode"] == "auto"
     assert "speech_endpoint" in tts
     assert "speech_api_key_env" in tts
     assert "speech_voice" in tts
