@@ -169,7 +169,7 @@ def normalize_publish_path_prefix(value: str | None) -> str:
 
 
 def get_bind_host() -> str:
-    return os.environ.get("POD_HOST", "0.0.0.0")
+    return os.environ.get("POD_HOST", "127.0.0.1")
 
 
 def get_bind_port() -> int:

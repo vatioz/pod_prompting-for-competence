@@ -82,7 +82,12 @@ publishing:
   target: app_hosted
   public_base_url: ""
   export_dir: /data/publish
+  # auto_publish: false keeps each generated episode in "generated" until you click
+  # Publish. Generation itself already costs model and speech credits. Setting it to
+  # true publishes every episode as soon as audio is ready, and with deploy_enabled
+  # that means a remote upload that changes your public feed.
   auto_publish: false
+  # deploy_enabled: false never contacts Azure Storage.
   deploy_enabled: false
   azure_container: $web
   azure_path_prefix: podcast

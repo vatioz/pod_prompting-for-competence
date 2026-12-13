@@ -8,11 +8,23 @@ This is a personal side project maintained on a best-effort basis. There is no S
 
 ## Intended deployment model
 
-**This app has no authentication, authorization, or rate limiting.** Every route — including topic submission, retry, and unpublish — is open to anyone who can reach the port.
+**This app has no authentication, authorization, CSRF protection, or rate limiting.** Every route, including topic submission, retry, and unpublish, is open to anyone who can reach the port.
 
-It is designed to run on `127.0.0.1` or inside a trusted private network. Do not expose it directly to the internet. Anyone who reaches it can spend your Azure OpenAI, Azure Speech, and ElevenLabs credits, and can trigger writes to your configured storage account.
+The supported deployment is **localhost or a trusted private network**. Remote access without a separate access control layer is not supported, and the app will not gain a login. The defaults match:
+
+- `python scripts/run_app.py` binds to `127.0.0.1` (`POD_HOST`).
+- `compose.yaml` publishes port 6001 on the host's `127.0.0.1` (`POD_BIND_ADDRESS`). The container itself binds `0.0.0.0` so Docker's port mapping works, so the published address is what limits exposure.
+
+Do not expose it directly to the internet, and do not set `POD_BIND_ADDRESS` or `POD_HOST` to `0.0.0.0`. Anyone who reaches it can spend your Azure OpenAI, Azure Speech, and ElevenLabs credits, and can trigger writes to your configured storage account.
 
 If you need remote access, put it behind an authenticating reverse proxy, a VPN, or a tunnel with access control.
+
+## Cost and publication effects
+
+- Every queued topic spends model credits (research and script) and speech credits (audio), whether or not you publish it.
+- The seed config ships with `publishing.auto_publish: false` and `publishing.deploy_enabled: false`. A generated episode waits for a click on Publish, and nothing is uploaded to Azure Storage.
+- `auto_publish: true` publishes each episode as soon as its audio is ready. Combined with `azure_static` and `deploy_enabled: true`, every episode also uploads to Azure Storage and changes your public feed with no further approval.
+- Unpublishing an episode rebuilds the feed and, when deploy is enabled, uploads again.
 
 ## Secrets
 

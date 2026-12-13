@@ -6,7 +6,7 @@ Submit a topic in a small web UI; a background worker researches it with web sea
 
 Built on Flask with file-backed state — no database, no queue broker. Bring your own Azure OpenAI / Azure Speech or ElevenLabs keys.
 
-> **Not hardened for the public internet.** There is no authentication on any route. Run it locally or behind something that authenticates. See [SECURITY.md](SECURITY.md).
+> **Trusted networks only.** The app has no authentication or CSRF protection, so it listens on `127.0.0.1` by default and is supported only on localhost or a private network you trust. See [Network exposure](#network-exposure) and [SECURITY.md](SECURITY.md).
 
 ## Current implementation status
 
@@ -89,6 +89,8 @@ If `publishing.deploy_enabled: true`, it also uploads that bundle to Azure Blob 
 The feed and its audio links use `publishing.public_base_url`, and the UI's feed link points there too.
 
 Important:
+- cost and public effects differ by step. Generating an episode always spends your Azure OpenAI and speech or ElevenLabs credits. Publishing makes it visible in the feed, and with `deploy_enabled: true` it uploads to Azure Storage
+- the seed config is safe by default: `auto_publish: false` and `deploy_enabled: false`, with the app-hosted target
 - `publishing.auto_publish: true` means a generated episode will immediately enter the publishing step
 - with `publishing.auto_publish: false`, a generated variant waits in the `generated` state. Its card shows a Publish button, and clicking it queues that variant for publishing
 - if `publishing.target` is `azure_static` and `publishing.deploy_enabled` is true, the app needs `AZURE_STORAGE_CONNECTION_STRING`
@@ -132,6 +134,9 @@ Copy `.env.example` to `.env` and fill in only what you actually use:
 | `AZURE_SPEECH_KEY` | `tts.provider: azure_speech` |
 | `ELEVENLABS_API_KEY` | `tts.provider: elevenlabs` |
 | `AZURE_STORAGE_CONNECTION_STRING` | `publishing.target: azure_static` with `deploy_enabled: true` |
+| `POD_HOST` | optional, address the app binds to. Defaults to `127.0.0.1`. The Docker image sets `0.0.0.0` inside the container |
+| `POD_PORT` | optional, defaults to `6001` |
+| `POD_BIND_ADDRESS` | optional, Docker only. Host address the port is published on. Defaults to `127.0.0.1` |
 
 The research and script stages also support endpoint/model fallbacks from environment variables if they are not set in YAML:
 - `AZURE_OPENAI_ENDPOINT`
@@ -149,11 +154,25 @@ The research and script stages also support endpoint/model fallbacks from enviro
 docker compose up --build app
 ```
 
-The app listens on port `6001`.
+The app listens on port `6001`, published on the host's `127.0.0.1` only.
 With Docker, `./runtime` on the host is mounted as `/data` in the container.
 
 Open:
 - `http://127.0.0.1:6001`
+
+## Network exposure
+
+The supported deployment is **localhost or a trusted private network**. The app has no login and no CSRF protection, and it is not meant to be reachable from the internet. Anyone who can reach the port can queue topics that spend your model and speech credits, retry failed work, and unpublish episodes, which changes the public feed.
+
+Defaults follow from that:
+- running `python scripts/run_app.py` binds to `127.0.0.1`
+- `compose.yaml` publishes port 6001 on the host's `127.0.0.1`. Inside the container the app binds `0.0.0.0`, which is how Docker's port mapping reaches it, so the published address is what decides exposure
+
+To reach the app from another device on a trusted network, opt in explicitly:
+- without Docker, set `POD_HOST` to the machine's private address
+- with Docker, set `POD_BIND_ADDRESS` in `.env` to the host's private address, for example `POD_BIND_ADDRESS=192.168.1.20`
+
+Don't use `0.0.0.0`, and don't forward the port from your router. If you need remote access, put the app behind a VPN or an authenticating reverse proxy that you run yourself.
 
 ## Running without Docker
 
