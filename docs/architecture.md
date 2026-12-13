@@ -156,7 +156,7 @@ Requests carrying `X-Requested-With: XMLHttpRequest` get `204`/`422` responses i
 | `GET /audio/<file>` | Generated MP3 |
 | `GET /images/<file>` | Show artwork |
 
-There is **no authentication on any route.** See [SECURITY.md](../SECURITY.md).
+There is **no authentication or CSRF protection on any route**, by design. The app is supported on localhost or a trusted private network only, and binds `127.0.0.1` by default. See [SECURITY.md](../SECURITY.md).
 
 ## Testing
 

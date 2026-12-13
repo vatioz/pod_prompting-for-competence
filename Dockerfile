@@ -6,6 +6,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     POD_HOST=0.0.0.0 \
     POD_PORT=6001
 
+# POD_HOST=0.0.0.0 only opens the container's own interface so Docker's port mapping can reach it.
+# Host exposure is set by the published port in compose.yaml, which defaults to 127.0.0.1.
+
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt

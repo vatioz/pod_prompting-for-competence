@@ -12,7 +12,9 @@ services:
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
       AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING}
     ports:
-      - "6001:6001"
+      # Published on the host's loopback only. The app has no authentication, so set
+      # POD_BIND_ADDRESS in .env to a private interface address only on a trusted network.
+      - "${POD_BIND_ADDRESS:-127.0.0.1}:6001:6001"
     volumes:
       - ./runtime:/data
     restart: unless-stopped

@@ -9,7 +9,7 @@ from app.prompt_loader import render_prompt_template
 
 
 def test_bind_settings_and_absolute_artwork(monkeypatch, tmp_path):
-    assert config.get_bind_host() == "0.0.0.0"
+    assert config.get_bind_host() == "127.0.0.1"
     assert config.get_bind_port() == 6001
     monkeypatch.setenv("POD_HOST", "127.0.0.1")
     monkeypatch.setenv("POD_PORT", "8080")
