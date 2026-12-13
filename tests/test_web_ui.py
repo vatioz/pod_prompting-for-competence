@@ -370,6 +370,34 @@ def test_index_includes_auto_refresh_script_remove_from_feed_action_and_feed_lin
     assert 'Static Listener Context' not in body
 
 
+@pytest.mark.parametrize(
+    "target,public_base_url,expected",
+    [
+        ("app_hosted", "https://public.example.com/podcast", "https://pod.example.com/feed.xml"),
+        ("local_export", "https://public.example.com/podcast/", "https://public.example.com/podcast/feed.xml"),
+        ("local_export", "", "https://pod.example.com/feed.xml"),
+    ],
+)
+def test_index_feed_link_follows_publishing_mode(tmp_path, monkeypatch, target, public_base_url, expected):
+    runtime_dir = tmp_path / "runtime"
+    _write_runtime_fixture(runtime_dir)
+    config_path = runtime_dir / "config" / "podcast.yaml"
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8").replace(
+            "  target: app_hosted", f"  target: {target}\n  public_base_url: '{public_base_url}'"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
+    app = _build_test_app(_reload_modules(), monkeypatch)
+    try:
+        body = app.test_client().get("/").get_data(as_text=True)
+    finally:
+        app.config["WORKER"].stop()
+
+    assert f'Feed: <a href="{expected}">{expected}</a>' in body
+
+
 @pytest.fixture
 def web_app(tmp_path, monkeypatch):
     runtime_dir = tmp_path / "runtime"

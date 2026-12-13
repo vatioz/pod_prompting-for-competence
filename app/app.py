@@ -6,7 +6,7 @@ from pathlib import Path
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, url_for
 
 from .config import GENERATED_AUDIO_DIR, GENERATED_FEED_PATH, GENERATED_IMAGES_DIR, ensure_runtime_dirs, load_config
-from .publisher import rebuild_publish_outputs, rebuild_publish_outputs_and_maybe_deploy
+from .publisher import public_feed_url, rebuild_publish_outputs, rebuild_publish_outputs_and_maybe_deploy
 from .storage import create_topic, list_topics, request_publish, retry_topic, unpublish_topic
 from .worker import DummyWorker
 
@@ -63,6 +63,7 @@ def create_app() -> Flask:
             render_template(
                 "index.html",
                 config=config,
+                feed_url=public_feed_url(config),
                 poll_interval_seconds=POLL_INTERVAL_SECONDS,
                 topics=_recent_topics(),
                 manual_publish=_manual_publish(),

@@ -86,6 +86,7 @@ Use one of these targets:
 
 In these modes the app rebuilds a publish bundle under `runtime/publish/current/`.
 If `publishing.deploy_enabled: true`, it also uploads that bundle to Azure Blob Storage static website hosting.
+The feed and its audio links use `publishing.public_base_url`, and the UI's feed link points there too.
 
 Important:
 - `publishing.auto_publish: true` means a generated episode will immediately enter the publishing step
