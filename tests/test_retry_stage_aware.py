@@ -10,7 +10,7 @@ if str(REPO_ROOT) not in sys.path:
 
 
 def _write_runtime_fixture(runtime_dir: Path) -> None:
-    (runtime_dir / "config" / "prompts").mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "config").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "data").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "generated").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "config" / "podcast.yaml").write_text(
@@ -39,15 +39,6 @@ def _write_runtime_fixture(runtime_dir: Path) -> None:
                 "",
             ]
         ),
-        encoding="utf-8",
-    )
-    (runtime_dir / "config" / "prompts" / "research_prompt.txt").write_text("Research topic: {topic_prompt}\n", encoding="utf-8")
-    (runtime_dir / "config" / "prompts" / "script_overview_prompt.txt").write_text(
-        "Overview topic: {topic_prompt}\n{script_steering_block}\nTitle: {script_title}\n{research_markdown}\n",
-        encoding="utf-8",
-    )
-    (runtime_dir / "config" / "prompts" / "script_deep_dive_prompt.txt").write_text(
-        "Deep dive topic: {topic_prompt}\n{script_steering_block}\nTitle: {script_title}\n{research_markdown}\n",
         encoding="utf-8",
     )
     (runtime_dir / "data" / "topics.yaml").write_text("topics: []\n", encoding="utf-8")

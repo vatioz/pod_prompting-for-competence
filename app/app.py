@@ -53,7 +53,7 @@ def create_app() -> Flask:
     def _render_index(*, validation_error: str | None = None, form_values: dict | None = None, status_code: int = 200):
         defaults = {
             "prompt": "",
-            "script_steering": "",
+            "instructions": "",
             "variant_overview": True,
             "variant_deep_dive": False,
         }
@@ -86,10 +86,10 @@ def create_app() -> Flask:
         prompt = request.form.get("prompt", "")
         overview = request.form.get("variant_overview") == "on"
         deep_dive = request.form.get("variant_deep_dive") == "on"
-        script_steering = request.form.get("script_steering", "")
+        instructions = request.form.get("instructions", "")
 
         try:
-            create_topic(prompt=prompt, overview=overview, deep_dive=deep_dive, script_steering=script_steering)
+            create_topic(prompt=prompt, overview=overview, deep_dive=deep_dive, instructions=instructions)
         except ValueError as exc:
             message = str(exc)
             if _wants_async_response():
@@ -98,7 +98,7 @@ def create_app() -> Flask:
                 validation_error=message,
                 form_values={
                     "prompt": prompt,
-                    "script_steering": script_steering,
+                    "instructions": instructions,
                     "variant_overview": overview,
                     "variant_deep_dive": deep_dive,
                 },

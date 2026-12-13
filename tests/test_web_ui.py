@@ -7,7 +7,7 @@ import pytest
 
 
 def _write_runtime_fixture(runtime_dir: Path) -> None:
-    (runtime_dir / "config" / "prompts").mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "config").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "data").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "generated" / "audio").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "generated" / "scripts").mkdir(parents=True, exist_ok=True)
@@ -38,15 +38,6 @@ def _write_runtime_fixture(runtime_dir: Path) -> None:
                 "",
             ]
         ),
-        encoding="utf-8",
-    )
-    (runtime_dir / "config" / "prompts" / "research_prompt.txt").write_text("Research topic: {topic_prompt}\n", encoding="utf-8")
-    (runtime_dir / "config" / "prompts" / "script_overview_prompt.txt").write_text(
-        "Overview topic: {topic_prompt}\n{script_steering_block}\nTitle: {script_title}\n{research_markdown}\n",
-        encoding="utf-8",
-    )
-    (runtime_dir / "config" / "prompts" / "script_deep_dive_prompt.txt").write_text(
-        "Deep dive topic: {topic_prompt}\n{script_steering_block}\nTitle: {script_title}\n{research_markdown}\n",
         encoding="utf-8",
     )
     (runtime_dir / "data" / "topics.yaml").write_text("topics: []\n", encoding="utf-8")
@@ -124,7 +115,7 @@ def _create_published_topic(modules, prompt: str = "Remove me from feed") -> dic
     return storage.get_topic(topic["id"])
 
 
-def test_submit_route_creates_topic_with_episode_number_script_steering_and_async_response(tmp_path, monkeypatch):
+def test_submit_route_creates_topic_with_episode_number_instructions_and_async_response(tmp_path, monkeypatch):
     runtime_dir = tmp_path / "runtime"
     _write_runtime_fixture(runtime_dir)
     monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
@@ -139,7 +130,7 @@ def test_submit_route_creates_topic_with_episode_number_script_steering_and_asyn
             data={
                 "prompt": "UI refresh topic",
                 "variant_overview": "on",
-                "script_steering": "Explain like I'm 5, then connect it back to production engineering.",
+                "instructions": "Explain like I'm 5, then connect it back to production engineering.",
             },
             headers={"X-Requested-With": "XMLHttpRequest"},
         )
@@ -151,7 +142,7 @@ def test_submit_route_creates_topic_with_episode_number_script_steering_and_asyn
     assert response.status_code == 204
     assert len(state["topics"]) == 1
     assert state["topics"][0]["episode_number"] == 1
-    assert state["topics"][0]["user_inputs"]["script_steering"] == "Explain like I'm 5, then connect it back to production engineering."
+    assert state["topics"][0]["user_inputs"]["instructions"] == "Explain like I'm 5, then connect it back to production engineering."
     assert state["topics"][0]["variants"]["overview"]["enabled"] is True
     assert state["topics"][0]["variants"]["deep_dive"]["enabled"] is False
     assert "Episode 001" in body
@@ -197,7 +188,7 @@ def test_submit_route_async_requires_at_least_one_variant(tmp_path, monkeypatch)
             "/submit",
             data={
                 "prompt": "Need a validation error",
-                "script_steering": "Keep the entered steering visible.",
+                "instructions": "Keep the entered instructions visible.",
             },
             headers={"X-Requested-With": "XMLHttpRequest"},
         )
@@ -225,7 +216,7 @@ def test_submit_route_sync_validation_error_rerenders_form_with_message_and_ente
             "/submit",
             data={
                 "prompt": "Need a validation error",
-                "script_steering": "Keep the entered steering visible.",
+                "instructions": "Keep the entered instructions visible.",
             },
         )
         body = response.get_data(as_text=True)
@@ -236,7 +227,7 @@ def test_submit_route_sync_validation_error_rerenders_form_with_message_and_ente
     assert response.status_code == 422
     assert "Select at least one episode variant" in body
     assert "Need a validation error" in body
-    assert "Keep the entered steering visible." in body
+    assert "Keep the entered instructions visible." in body
     assert 'name="variant_overview" checked' not in body
     assert 'name="variant_deep_dive" checked' not in body
     assert state == {"topics": []}
@@ -265,7 +256,7 @@ def test_topics_fragment_shows_episode_badge_and_collapsible_markup(tmp_path, mo
     assert "Details" in body
 
 
-def test_topics_fragment_shows_saved_script_steering_in_details(tmp_path, monkeypatch):
+def test_topics_fragment_shows_saved_instructions_in_details(tmp_path, monkeypatch):
     runtime_dir = tmp_path / "runtime"
     _write_runtime_fixture(runtime_dir)
     monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
@@ -275,7 +266,7 @@ def test_topics_fragment_shows_saved_script_steering_in_details(tmp_path, monkey
         prompt="Steer this script",
         overview=True,
         deep_dive=False,
-        script_steering="Focus on failure modes and compare it to VPNs.",
+        instructions="Focus on failure modes and compare it to VPNs.",
     )
     app = _build_test_app(modules, monkeypatch)
     client = app.test_client()
@@ -287,7 +278,7 @@ def test_topics_fragment_shows_saved_script_steering_in_details(tmp_path, monkey
         app.config["WORKER"].stop()
 
     assert response.status_code == 200
-    assert "Script steering" in body
+    assert "Additional instructions" in body
     assert "Focus on failure modes and compare it to VPNs." in body
 
 
@@ -359,8 +350,8 @@ def test_index_includes_auto_refresh_script_remove_from_feed_action_and_feed_lin
     assert 'src="/static/app.js"' in body
     assert 'data-refresh-interval-seconds="5"' in body
     assert 'data-async="true"' in body
-    assert 'name="script_steering"' in body
-    assert 'Optional steering' in body
+    assert 'name="instructions"' in body
+    assert 'Used for both research and script writing.' in body
     assert 'name="variant_overview" checked' in body
     assert 'name="variant_deep_dive"' in body
     assert 'name="variant_deep_dive" checked' not in body

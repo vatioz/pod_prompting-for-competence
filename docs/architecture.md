@@ -42,11 +42,13 @@ Each topic has one research artifact and up to two variants (`overview`, `deep_d
 
 ### Research
 
-Calls the Azure OpenAI / Azure Foundry **Responses API** (`POST <endpoint>/responses`) with a `web_search` tool. The prompt comes from `runtime/config/prompts/research_prompt.txt`.
+Calls the Azure OpenAI / Azure Foundry **Responses API** (`POST <endpoint>/responses`) with a `web_search` tool. The prompt comes from `config/prompts/research_prompt.txt`.
 
 The result is validated before being accepted — it must exceed `research.minimum_characters` and contain all of these headings:
 
-`## Topic Statement`, `## Key Concepts`, `## Why It Matters`, `## Practical Examples`, `## Tradeoffs / Caveats`, `## Glossary / Jargon Expansion`, `## Source Notes`, `## Unresolved Questions`
+`## Topic Statement`, `## Key Concepts`, `## Why It Matters`, `## Examples`, `## Caveats / Debates`, `## Glossary`, `## Source Notes`, `## Unresolved Questions`
+
+The headings are deliberately neutral so they fit topics outside software engineering. The feed reads `## Topic Statement` and `## Source Notes`, so those two names must stay stable.
 
 URLs from web search calls and `url_citation` annotations are collected and rewritten into the `## Source Notes` section, so citations reflect what the model actually retrieved rather than what it claimed.
 
@@ -56,7 +58,7 @@ URLs from web search calls and `url_citation` annotations are collected and rewr
 
 Also uses the Responses API, with the research Markdown as input and a variant-specific prompt (`script_overview_prompt.txt` or `script_deep_dive_prompt.txt`). Output is validated to start with a Markdown title, exceed a minimum length, and contain multiple paragraphs.
 
-Optional per-topic steering text entered in the UI is stored on the topic as `user_inputs.script_steering` and rendered into the script prompt.
+Every stage prompt gets the same shared placeholders from `shared_prompt_values()` in `app/prompt_loader.py`: `{topic_prompt}`, `{listener_profile}` (from `config/prompts/listener_profile.txt`), and `{instructions_block}`. The optional per-topic instructions entered in the UI are stored as `user_inputs.instructions` and reach both research and script. Topics saved before this change stored them as `user_inputs.script_steering`; storage normalization moves that value to `instructions`.
 
 ### Audio
 
@@ -133,7 +135,9 @@ Stage state is what makes retry cheap. On retry, the worker checks whether each 
 
 `DEFAULT_CONFIG` in `app/config.py` is the base. `runtime/config/podcast.yaml` is deep-merged over it, then normalized (URLs stripped of trailing slashes, booleans coerced, path prefixes cleaned).
 
-Seed files in `config/` and `data/` are copied into `runtime/` **only when the destination does not exist**. Editing a seed file never overwrites live runtime state.
+`config/podcast.yaml` and `data/topics.yaml` are copied into `runtime/` **only when the destination does not exist**. Editing a seed file never overwrites live runtime state.
+
+Prompt templates are not seeded. `PROMPTS_DIR` defaults to `config/prompts/` in the app, so prompt changes ship with the code. `POD_PROMPTS_DIR` or the per-file `POD_*_PROMPT_PATH` variables point the app at custom prompts. Older versions copied prompts into `runtime/config/prompts/`; those copies are ignored, and `ensure_runtime_dirs()` logs a warning when it finds them.
 
 Endpoint and model settings fall back to `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT`, and `AZURE_OPENAI_MODEL` when absent from YAML. API keys are read only from environment variables — the env var *names* are configured in YAML, never the values.
 

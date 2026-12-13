@@ -62,15 +62,15 @@ class _FakeFoundryHandler(BaseHTTPRequestHandler):
                     "## Why It Matters",
                     "It helps engineering teams integrate models with tools in a more portable way.",
                     "",
-                    "## Practical Examples",
+                    "## Examples",
                     "- Connecting an IDE assistant to repo tools.",
                     "- Standardizing access to internal APIs.",
                     "",
-                    "## Tradeoffs / Caveats",
+                    "## Caveats / Debates",
                     "- More moving parts than a one-off integration.",
                     "- Requires clear trust boundaries.",
                     "",
-                    "## Glossary / Jargon Expansion",
+                    "## Glossary",
                     "- MCP: Model Context Protocol.",
                     "",
                     "## Source Notes",
@@ -208,7 +208,6 @@ def _write_runtime_fixture(
     foundry_base_url: str = "http://127.0.0.1:9/openai/v1/",
 ) -> None:
     (runtime_dir / "config").mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "config" / "prompts").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "data").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "generated").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "config" / "podcast.yaml").write_text(
@@ -250,52 +249,6 @@ def _write_runtime_fixture(
                 "  auto_publish: true",
                 "ui:",
                 "  recent_topics_limit: 12",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    (runtime_dir / "config" / "prompts" / "research_prompt.txt").write_text(
-        "\n".join(
-            [
-                "Research briefing for a software engineering podcast.",
-                "Topic: {topic_prompt}",
-                "Focus on practical engineering mechanisms, tradeoffs, and production realities.",
-                "Return markdown with the required research headings.",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    (runtime_dir / "config" / "prompts" / "script_overview_prompt.txt").write_text(
-        "\n".join(
-            [
-                "Write an overview podcast script.",
-                "Topic: {topic_prompt}",
-                "Variant: {variant_label}",
-                "Target minutes: {target_minutes}",
-                "Title: {script_title}",
-                "{script_steering_block}",
-                "Use a concise, audio-native voice and build a mental model.",
-                "Research notes:",
-                "{research_markdown}",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    (runtime_dir / "config" / "prompts" / "script_deep_dive_prompt.txt").write_text(
-        "\n".join(
-            [
-                "Write a deep dive podcast script.",
-                "Topic: {topic_prompt}",
-                "Variant: {variant_label}",
-                "Target minutes: {target_minutes}",
-                "Title: {script_title}",
-                "{script_steering_block}",
-                "Use a concise, audio-native voice and build a mental model.",
-                "Research notes:",
-                "{research_markdown}",
                 "",
             ]
         ),
@@ -531,7 +484,7 @@ def test_create_topic_assigns_next_episode_number_from_existing_numbered_artifac
     assert state["topics"][-1]["episode_number"] == 4
 
 
-def test_create_topic_persists_and_normalizes_optional_script_steering(tmp_path, monkeypatch):
+def test_create_topic_persists_and_normalizes_optional_instructions(tmp_path, monkeypatch):
     runtime_dir = tmp_path / "runtime"
     _write_runtime_fixture(runtime_dir, "https://example.com", "http://127.0.0.1:9")
     monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
@@ -543,7 +496,7 @@ def test_create_topic_persists_and_normalizes_optional_script_steering(tmp_path,
         prompt="MCP for agent tools",
         overview=True,
         deep_dive=False,
-        script_steering="  Explain like I'm 5 first, then connect it back to real systems.  ",
+        instructions="  Explain like I'm 5 first, then connect it back to real systems.  ",
     )
     storage.save_state(
         {
@@ -561,6 +514,20 @@ def test_create_topic_persists_and_normalizes_optional_script_steering(tmp_path,
                     "research": {"status": "queued", "path": None, "error": None},
                     "variants": {"overview": {"enabled": True}, "deep_dive": {"enabled": False}},
                 },
+                {
+                    "id": "steered-topic",
+                    "episode_number": 10,
+                    "slug": "steered-topic",
+                    "prompt": "Legacy topic",
+                    "status": "queued",
+                    "deleted": False,
+                    "created_at": "2026-06-15T00:00:00+00:00",
+                    "updated_at": "2026-06-15T00:00:00+00:00",
+                    "last_error": None,
+                    "user_inputs": {"script_steering": "  Focus on   failure modes.  "},
+                    "research": {"status": "queued", "path": None, "error": None},
+                    "variants": {"overview": {"enabled": True}, "deep_dive": {"enabled": False}},
+                },
                 topic,
             ]
         }
@@ -568,8 +535,9 @@ def test_create_topic_persists_and_normalizes_optional_script_steering(tmp_path,
 
     loaded = storage.load_state()
 
-    assert loaded["topics"][0]["user_inputs"]["script_steering"] == ""
-    assert loaded["topics"][1]["user_inputs"]["script_steering"] == "Explain like I'm 5 first, then connect it back to real systems."
+    assert loaded["topics"][0]["user_inputs"] == {"instructions": ""}
+    assert loaded["topics"][1]["user_inputs"] == {"instructions": "Focus on failure modes."}
+    assert loaded["topics"][2]["user_inputs"]["instructions"] == "Explain like I'm 5 first, then connect it back to real systems."
 
 
 @pytest.mark.integration
@@ -634,11 +602,13 @@ def test_generate_research_uses_foundry_web_search_and_normalizes_sources(tmp_pa
     try:
         runtime_dir = tmp_path / "runtime"
         _write_runtime_fixture(runtime_dir, "https://example.com", "http://127.0.0.1:9")
-        (runtime_dir / "config" / "prompts" / "research_prompt.txt").write_text(
-            "CUSTOM RESEARCH PROMPT\nTopic: {topic_prompt}\nFind practical engineering details, current docs, and implementation tradeoffs.\n",
+        custom_prompt = tmp_path / "custom_research_prompt.txt"
+        custom_prompt.write_text(
+            "CUSTOM RESEARCH PROMPT\nTopic: {topic_prompt}\n{instructions_block}\nFind practical engineering details, current docs, and implementation tradeoffs.\n",
             encoding="utf-8",
         )
         monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
+        monkeypatch.setenv("POD_RESEARCH_PROMPT_PATH", str(custom_prompt))
         monkeypatch.setenv("AZURE_OPENAI_API_KEY", "foundry-test-key")
         modules = _reload_modules()
         generate_research_markdown = modules["research"].generate_research_markdown
@@ -686,11 +656,13 @@ def test_generate_script_markdown_uses_foundry_llm_without_web_search(tmp_path, 
     try:
         runtime_dir = tmp_path / "runtime"
         _write_runtime_fixture(runtime_dir, "https://example.com", "http://127.0.0.1:9")
-        (runtime_dir / "config" / "prompts" / "script_overview_prompt.txt").write_text(
-            "CUSTOM OVERVIEW PROMPT\nTopic: {topic_prompt}\nVariant: {variant_label}\nMinutes: {target_minutes}\nTitle: {script_title}\n{script_steering_block}\nUse a practical, audio-native voice for engineers.\nResearch:\n{research_markdown}\n",
+        custom_prompt = tmp_path / "custom_overview_prompt.txt"
+        custom_prompt.write_text(
+            "CUSTOM OVERVIEW PROMPT\nTopic: {topic_prompt}\nVariant: {variant_label}\nMinutes: {target_minutes}\nTitle: {script_title}\n{instructions_block}\nUse a practical, audio-native voice for engineers.\nResearch:\n{research_markdown}\n",
             encoding="utf-8",
         )
         monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
+        monkeypatch.setenv("POD_SCRIPT_OVERVIEW_PROMPT_PATH", str(custom_prompt))
         monkeypatch.setenv("AZURE_OPENAI_API_KEY", "foundry-test-key")
         modules = _reload_modules()
         generate_script_markdown = modules["script_writer"].generate_script_markdown
@@ -700,7 +672,7 @@ def test_generate_script_markdown_uses_foundry_llm_without_web_search(tmp_path, 
             "id": "abc123",
             "slug": "mcp-ui",
             "prompt": "MCP for engineering teams",
-            "user_inputs": {"script_steering": "Explain like I'm 5 first, then map it back to real engineering tradeoffs."},
+            "user_inputs": {"instructions": "Explain like I'm 5 first, then map it back to real engineering tradeoffs."},
         }
         research_markdown = "\n".join(
             [
@@ -716,13 +688,13 @@ def test_generate_script_markdown_uses_foundry_llm_without_web_search(tmp_path, 
                 "## Why It Matters",
                 "It gives teams a more portable integration boundary.",
                 "",
-                "## Practical Examples",
+                "## Examples",
                 "- IDE assistant integration.",
                 "",
-                "## Tradeoffs / Caveats",
+                "## Caveats / Debates",
                 "- Another system boundary to operate.",
                 "",
-                "## Glossary / Jargon Expansion",
+                "## Glossary",
                 "- MCP: Model Context Protocol.",
                 "",
                 "## Source Notes",

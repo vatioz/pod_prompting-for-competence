@@ -100,7 +100,7 @@ def get_topic(topic_id: str) -> dict | None:
     return None
 
 
-def create_topic(prompt: str, overview: bool, deep_dive: bool, script_steering: str = "") -> dict:
+def create_topic(prompt: str, overview: bool, deep_dive: bool, instructions: str = "") -> dict:
     cleaned = prompt.strip()
     if not cleaned:
         raise ValueError("Prompt is required")
@@ -110,19 +110,19 @@ def create_topic(prompt: str, overview: bool, deep_dive: bool, script_steering: 
     with _STATE_LOCK:
         state = load_state()
         next_episode_number = max((int(item["episode_number"]) for item in state["topics"]), default=0) + 1
-        normalized = _normalize_topic(_new_topic(cleaned, next_episode_number, overview, deep_dive, script_steering))
+        normalized = _normalize_topic(_new_topic(cleaned, next_episode_number, overview, deep_dive, instructions))
         state["topics"].append(normalized)
         save_state(state)
     return normalized
 
 
-def _new_topic(cleaned: str, episode_number: int, overview: bool, deep_dive: bool, script_steering: str) -> dict:
+def _new_topic(cleaned: str, episode_number: int, overview: bool, deep_dive: bool, instructions: str) -> dict:
     return {
         "id": uuid.uuid4().hex[:10],
         "episode_number": episode_number,
         "slug": slugify(cleaned)[:80],
         "prompt": cleaned,
-        "user_inputs": {"script_steering": script_steering},
+        "user_inputs": {"instructions": instructions},
         "status": "queued",
         "deleted": False,
         "created_at": utc_now_iso(),
@@ -415,11 +415,13 @@ def _extract_episode_number(raw_value) -> int | None:
 
 def _normalize_user_inputs(user_inputs: dict | None) -> dict:
     normalized = deepcopy(user_inputs or {})
-    normalized["script_steering"] = _normalize_script_steering(normalized.get("script_steering"))
+    # Topics created before instructions applied to research stored them as script_steering.
+    legacy_steering = normalized.pop("script_steering", None)
+    normalized["instructions"] = _normalize_instructions(normalized.get("instructions") or legacy_steering)
     return normalized
 
 
-def _normalize_script_steering(raw_value) -> str:
+def _normalize_instructions(raw_value) -> str:
     value = str(raw_value or "")
     value = re.sub(r"\s+", " ", value).strip()
     return value[:1000]

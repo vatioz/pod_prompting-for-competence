@@ -1,19 +1,66 @@
 from pathlib import Path
 
 
-def test_ensure_runtime_dirs_seeds_prompt_files(tmp_path, monkeypatch):
+def test_prompts_ship_with_the_app_and_ignored_runtime_copies_are_logged(tmp_path, monkeypatch, caplog):
     runtime_dir = tmp_path / "runtime"
+    (runtime_dir / "config" / "prompts").mkdir(parents=True)
+    (runtime_dir / "config" / "prompts" / "research_prompt.txt").write_text("stale copy {topic_prompt}", encoding="utf-8")
     monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
 
     import importlib
     import app.config as config
 
     importlib.reload(config)
-    config.ensure_runtime_dirs()
+    with caplog.at_level("WARNING"):
+        config.ensure_runtime_dirs()
 
-    assert (config.PROMPTS_DIR / "research_prompt.txt").exists()
-    assert (config.PROMPTS_DIR / "script_overview_prompt.txt").exists()
-    assert (config.PROMPTS_DIR / "script_deep_dive_prompt.txt").exists()
+    assert config.PROMPTS_DIR == config.DEFAULT_PROMPTS_DIR.resolve()
+    assert config.RESEARCH_PROMPT_PATH == config.DEFAULT_PROMPTS_DIR.resolve() / "research_prompt.txt"
+    assert "Ignoring prompt files in" in caplog.text
+
+    monkeypatch.setenv("POD_PROMPTS_DIR", str(runtime_dir / "config" / "prompts"))
+    importlib.reload(config)
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        config.ensure_runtime_dirs()
+
+    assert config.RESEARCH_PROMPT_PATH == (runtime_dir / "config" / "prompts" / "research_prompt.txt").resolve()
+    assert "Ignoring prompt files in" not in caplog.text
+
+
+def test_shared_prompt_values_include_listener_and_instructions():
+    from app.prompt_loader import shared_prompt_values
+
+    empty = shared_prompt_values({"prompt": " MCP "})
+    steered = shared_prompt_values({"prompt": "MCP", "user_inputs": {"instructions": "Focus on the EU."}})
+
+    assert empty["topic_prompt"] == "MCP"
+    assert "Never mention or address the listener's role" in empty["listener_profile"]
+    assert empty["instructions_block"] == "Additional instructions from the listener: none"
+    assert steered["instructions_block"] == "Additional instructions from the listener:\nFocus on the EU."
+
+
+def test_shipped_prompts_render_with_shared_values():
+    from app import config
+    from app.prompt_loader import load_prompt_template, render_prompt_template, shared_prompt_values
+
+    values = {
+        **shared_prompt_values({"prompt": "MCP", "user_inputs": {"instructions": "Focus on the EU."}}),
+        "variant_label": "overview",
+        "target_minutes": 5,
+        "script_title": "MCP",
+        "research_markdown": "notes",
+    }
+    for path in (config.RESEARCH_PROMPT_PATH, config.SCRIPT_OVERVIEW_PROMPT_PATH, config.SCRIPT_DEEP_DIVE_PROMPT_PATH):
+        rendered = render_prompt_template(load_prompt_template(path), values)
+        assert "Focus on the EU." in rendered
+        assert "Never mention or address the listener's role" in rendered
+        assert "senior systems architect" not in rendered
+
+    research_prompt = load_prompt_template(config.RESEARCH_PROMPT_PATH)
+    from app.research import REQUIRED_HEADINGS
+
+    assert all(heading in research_prompt for heading in REQUIRED_HEADINGS)
 
 
 def test_prompt_loader_reads_and_renders_templates(tmp_path):
@@ -55,18 +102,3 @@ def test_prompt_loader_rejects_missing_placeholders():
         assert False, "expected missing placeholder to raise"
     except RuntimeError as exc:
         assert "name" in str(exc)
-
-
-
-def test_prompt_loader_supports_script_steering_block_placeholder():
-    from app.prompt_loader import render_prompt_template
-
-    rendered = render_prompt_template(
-        "Topic: {topic_prompt}\n{script_steering_block}\n",
-        {
-            "topic_prompt": "MCP",
-            "script_steering_block": "Additional script steering: none",
-        },
-    )
-
-    assert "Additional script steering: none" in rendered

@@ -291,20 +291,20 @@ pre {
 }
 
 
-.optional-steering {
+.optional-instructions {
   border: 1px solid #374151;
   border-radius: 12px;
   padding: 10px 12px;
   background: rgba(15, 23, 42, 0.45);
 }
 
-.optional-steering > summary {
+.optional-instructions > summary {
   cursor: pointer;
   font-weight: 600;
   margin-bottom: 8px;
 }
 
-.steering-text {
+.instructions-text {
   color: var(--text);
   white-space: pre-wrap;
 }
