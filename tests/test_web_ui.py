@@ -131,6 +131,7 @@ def test_submit_route_creates_topic_with_episode_number_instructions_and_async_r
                 "prompt": "UI refresh topic",
                 "variant_overview": "on",
                 "instructions": "Explain like I'm 5, then connect it back to production engineering.",
+                "framing": "news",
             },
             headers={"X-Requested-With": "XMLHttpRequest"},
         )
@@ -143,10 +144,37 @@ def test_submit_route_creates_topic_with_episode_number_instructions_and_async_r
     assert len(state["topics"]) == 1
     assert state["topics"][0]["episode_number"] == 1
     assert state["topics"][0]["user_inputs"]["instructions"] == "Explain like I'm 5, then connect it back to production engineering."
+    assert state["topics"][0]["user_inputs"]["framing"] == "news"
     assert state["topics"][0]["variants"]["overview"]["enabled"] is True
     assert state["topics"][0]["variants"]["deep_dive"]["enabled"] is False
     assert "Episode 001" in body
+    assert '<span class="framing-badge">News report</span>' in body
+    assert '<option value="software_engineering" selected>Software engineering</option>' in body
     assert 'data-topics-url="/ui/topics"' in body
+
+
+def test_submit_route_rejects_unknown_framing(tmp_path, monkeypatch):
+    runtime_dir = tmp_path / "runtime"
+    _write_runtime_fixture(runtime_dir)
+    monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
+
+    modules = _reload_modules()
+    app = _build_test_app(modules, monkeypatch)
+    client = app.test_client()
+
+    try:
+        response = client.post(
+            "/submit",
+            data={"prompt": "Made-up framing", "variant_overview": "on", "framing": "poetry"},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+        state = modules["storage"].load_state()
+    finally:
+        app.config["WORKER"].stop()
+
+    assert response.status_code == 422
+    assert response.get_json() == {"error": "Unknown framing 'poetry'. Available framings: software_engineering, general, news"}
+    assert state == {"topics": []}
 
 
 def test_submit_route_async_validation_error_returns_json_and_does_not_create_topic(tmp_path, monkeypatch):
@@ -217,6 +245,7 @@ def test_submit_route_sync_validation_error_rerenders_form_with_message_and_ente
             data={
                 "prompt": "Need a validation error",
                 "instructions": "Keep the entered instructions visible.",
+                "framing": "general",
             },
         )
         body = response.get_data(as_text=True)
@@ -228,6 +257,7 @@ def test_submit_route_sync_validation_error_rerenders_form_with_message_and_ente
     assert "Select at least one episode variant" in body
     assert "Need a validation error" in body
     assert "Keep the entered instructions visible." in body
+    assert '<option value="general" selected>General</option>' in body
     assert 'name="variant_overview" checked' not in body
     assert 'name="variant_deep_dive" checked' not in body
     assert state == {"topics": []}
@@ -253,6 +283,7 @@ def test_topics_fragment_shows_episode_badge_and_collapsible_markup(tmp_path, mo
     assert '<details class="topic" data-topic-id="' in body
     assert '<summary class="topic-summary">' in body
     assert "Episode 001" in body
+    assert '<span class="framing-badge">Software engineering</span>' in body
     assert "Details" in body
 
 

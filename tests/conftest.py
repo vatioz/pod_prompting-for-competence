@@ -19,7 +19,7 @@ def isolated_runtime(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("POD_RUNTIME_DIR", str(tmp_path / "runtime"))
     modules = [importlib.import_module(f"app.{name}") for name in (
-        "config", "storage", "prompt_loader", "feedgen", "research", "script_writer",
+        "config", "framings", "storage", "prompt_loader", "feedgen", "research", "script_writer",
         "tts_elevenlabs", "tts_azure_speech", "tts_dispatch", "azure_static_uploader", "publisher", "worker", "app",
     )]
     for module in modules:

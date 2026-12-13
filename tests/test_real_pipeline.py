@@ -535,9 +535,10 @@ def test_create_topic_persists_and_normalizes_optional_instructions(tmp_path, mo
 
     loaded = storage.load_state()
 
-    assert loaded["topics"][0]["user_inputs"] == {"instructions": ""}
-    assert loaded["topics"][1]["user_inputs"] == {"instructions": "Focus on failure modes."}
+    assert loaded["topics"][0]["user_inputs"] == {"instructions": "", "framing": ""}
+    assert loaded["topics"][1]["user_inputs"] == {"instructions": "Focus on failure modes.", "framing": ""}
     assert loaded["topics"][2]["user_inputs"]["instructions"] == "Explain like I'm 5 first, then connect it back to real systems."
+    assert loaded["topics"][2]["user_inputs"]["framing"] == "software_engineering"
 
 
 @pytest.mark.integration

@@ -11,14 +11,8 @@ Your output will be used by a downstream LLM to write a spoken audio script. Kee
 
 {instructions_block}
 
-LENS: software engineering
-- prioritize current official docs, architecture notes, implementation guides, and credible practitioner writeups
-- focus on concrete mechanisms, tradeoffs, failure modes, constraints, and production realities
-- pull out examples, configuration patterns, decision criteria, gotchas, and terminology expansion
-- prefer practical engineering detail over hype, marketing, or vague trend summaries
-- under 'Why It Matters', include common engineer frustrations, production footguns, or financial implications
-- under 'Examples', provide concrete architectural scenarios, configuration patterns, or pseudocode concepts
-- under 'Caveats / Debates', cover tradeoffs, failure modes, and where the approach does not fit
+LENS: {framing_label}
+{framing_research}
 
 CRITICAL OPERATING RULE: You must execute at least two distinct web searches to gather current, grounded information before writing your report. Do not rely solely on pre-existing knowledge.
 

@@ -24,6 +24,13 @@
           <label for="prompt">Prompt</label>
           <textarea id="prompt" name="prompt" rows="6" placeholder="e.g. MCP — practical engineer explanation, what problem it solves, alternatives, where it fits">{{ form_values.prompt }}</textarea>
 
+          <label for="framing">Framing</label>
+          <select id="framing" name="framing">
+            {% for framing in framings %}
+              <option value="{{ framing.id }}" {% if framing.id == form_values.framing %}selected{% endif %}>{{ framing.label }}</option>
+            {% endfor %}
+          </select>
+
           <div class="toggles">
             <label><input type="checkbox" name="variant_overview" {% if form_values.variant_overview %}checked{% endif %}> Overview</label>
             <label><input type="checkbox" name="variant_deep_dive" {% if form_values.variant_deep_dive %}checked{% endif %}> Deep Dive</label>

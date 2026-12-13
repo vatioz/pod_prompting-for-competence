@@ -25,6 +25,7 @@ GENERATED_FEED_PATH = GENERATED_DIR / "feed.xml"
 DEFAULT_PROMPTS_DIR = BASE_DIR / "config" / "prompts"
 PROMPTS_DIR = Path(os.environ.get("POD_PROMPTS_DIR", str(DEFAULT_PROMPTS_DIR))).resolve()
 LISTENER_PROFILE_PROMPT_PATH = PROMPTS_DIR / "listener_profile.txt"
+FRAMINGS_PATH = PROMPTS_DIR / "framings.yaml"
 RESEARCH_PROMPT_PATH = Path(
     os.environ.get("POD_RESEARCH_PROMPT_PATH", str(PROMPTS_DIR / "research_prompt.txt"))
 ).resolve()

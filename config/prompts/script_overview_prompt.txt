@@ -9,12 +9,11 @@ Use the research notes below as your grounding. Do not use web search or externa
 LISTENER:
     {listener_profile}
 
-LENS: software engineering
-    - Skip entry-level programming basics, but build the concept itself up from scratch.
-    - Stay conversational and pragmatic. Focus on how it works and on real-world engineering tradeoffs, not industry hype.
+LENS: {framing_label}
+{framing_script}
 
 EPISODE ROLE:
-    - This overview treats the topic as new to the listener. Build a mental model and the context around it.
+    - This overview is the listener's first episode on the topic. Give the big picture before the details.
 
 The first line must be exactly: # {script_title}
 

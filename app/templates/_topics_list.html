@@ -5,6 +5,7 @@
         <summary class="topic-summary">
           <div class="topic-summary-main">
             <span class="episode-badge">{{ "Episode %03d"|format(topic.episode_number) }}</span>
+            <span class="framing-badge">{{ framing_label(topic) }}</span>
             <strong class="topic-prompt">{{ topic.prompt }}</strong>
           </div>
           <div class="topic-summary-side">

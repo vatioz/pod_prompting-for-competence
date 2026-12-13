@@ -119,6 +119,7 @@ HD voices (`...:DragonHD...`) only work in real time. When `speech_voice` is an 
 
 Prompt templates are read from `config/prompts/`:
 - `listener_profile.txt` - one shared description of the listener, inserted into every stage prompt as `{listener_profile}`
+- `framings.yaml` - the framings offered on the submit form (see below)
 - `research_prompt.txt`
 - `script_overview_prompt.txt`
 - `script_deep_dive_prompt.txt`
@@ -126,6 +127,13 @@ Prompt templates are read from `config/prompts/`:
 To use your own prompts, copy that folder and point `POD_PROMPTS_DIR` at the copy, or override a single file with `POD_RESEARCH_PROMPT_PATH`, `POD_SCRIPT_OVERVIEW_PROMPT_PATH`, or `POD_SCRIPT_DEEP_DIVE_PROMPT_PATH`. Prompt copies left in `runtime/config/prompts/` by older versions are ignored, and startup logs a warning when it finds them.
 
 The optional **Additional instructions** text on the submit form is stored as `user_inputs.instructions` and inserted into both the research and script prompts as `{instructions_block}`.
+
+The **Framing** dropdown picks the angle a topic is covered from. The shipped framings are:
+- **Software engineering** (default) - mechanisms, tradeoffs, failure modes, and production realities
+- **General** - a well-read generalist's explanation for topics outside software
+- **News report** - developments from the 14 days before the topic was submitted, unless the prompt names another period. The overview covers the headlines and the deep dive goes through each story in detail. Episode titles include the submission date.
+
+Each framing in `framings.yaml` has an `id`, a `label`, a `research` block and a `script` block, and optionally `dated_titles: true`. Exactly one framing has `default: true`. The blocks are inserted into the prompts under `LENS: {framing_label}` as `{framing_research}` and `{framing_script}`, and may use `{topic_prompt}` and `{topic_date}`. A topic stores the framing id, so renaming or removing a framing makes its old topics fail on retry with an "Unknown framing" error. The app refuses to start when the catalog is invalid.
 
 ## Environment variables
 

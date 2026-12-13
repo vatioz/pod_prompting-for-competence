@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 
 def test_prompts_ship_with_the_app_and_ignored_runtime_copies_are_logged(tmp_path, monkeypatch, caplog):
     runtime_dir = tmp_path / "runtime"
@@ -38,14 +40,45 @@ def test_shared_prompt_values_include_listener_and_instructions():
     assert "Never mention or address the listener's role" in empty["listener_profile"]
     assert empty["instructions_block"] == "Additional instructions from the listener: none"
     assert steered["instructions_block"] == "Additional instructions from the listener:\nFocus on the EU."
+    assert empty["framing_label"] == "Software engineering"
 
 
-def test_shipped_prompts_render_with_shared_values():
+def test_shared_prompt_values_render_the_topic_date_into_the_news_framing():
+    from app.prompt_loader import shared_prompt_values
+
+    values = shared_prompt_values(
+        {"prompt": "AI news", "created_at": "2026-06-15T12:00:00+00:00", "user_inputs": {"framing": "news"}}
+    )
+
+    assert values["framing_label"] == "News report"
+    assert values["topic_date"] == "2026-06-15"
+    assert "14 days up to 2026-06-15" in values["framing_research"]
+    assert "news briefing as of 2026-06-15" in values["framing_script"]
+
+
+def test_unknown_framing_fails_with_the_available_ids():
+    from app.prompt_loader import shared_prompt_values
+
+    with pytest.raises(ValueError, match="Unknown framing 'retired'. Available framings: software_engineering, general, news"):
+        shared_prompt_values({"prompt": "MCP", "user_inputs": {"framing": "retired"}})
+
+
+def test_topic_date_falls_back_to_the_raw_value_when_it_is_not_iso():
+    from app.storage import topic_date
+
+    assert topic_date({"created_at": "sometime in June"}) == "sometime i"
+    assert topic_date({}) == ""
+
+
+@pytest.mark.parametrize("framing", ["software_engineering", "general", "news"])
+def test_shipped_prompts_render_with_shared_values(framing):
     from app import config
     from app.prompt_loader import load_prompt_template, render_prompt_template, shared_prompt_values
 
+    topic = {"prompt": "MCP", "created_at": "2026-06-15T12:00:00+00:00",
+             "user_inputs": {"instructions": "Focus on the EU.", "framing": framing}}
     values = {
-        **shared_prompt_values({"prompt": "MCP", "user_inputs": {"instructions": "Focus on the EU."}}),
+        **shared_prompt_values(topic),
         "variant_label": "overview",
         "target_minutes": 5,
         "script_title": "MCP",
@@ -55,12 +88,40 @@ def test_shipped_prompts_render_with_shared_values():
         rendered = render_prompt_template(load_prompt_template(path), values)
         assert "Focus on the EU." in rendered
         assert "Never mention or address the listener's role" in rendered
+        assert f"LENS: {values['framing_label']}" in rendered
         assert "senior systems architect" not in rendered
 
     research_prompt = load_prompt_template(config.RESEARCH_PROMPT_PATH)
     from app.research import REQUIRED_HEADINGS
 
     assert all(heading in research_prompt for heading in REQUIRED_HEADINGS)
+
+
+VALID_FRAMING = "  - id: plain\n    label: Plain\n    default: true\n    research: r\n    script: s\n"
+
+
+@pytest.mark.parametrize(
+    "catalog,error",
+    [
+        (None, "Framing catalog is missing"),
+        ("framings: []\n", "must define a non-empty 'framings' list"),
+        ("- just a list\n", "must define a non-empty 'framings' list"),
+        ("framings:\n  - plain\n", "Framing #1 .* must be a mapping"),
+        ("framings:\n  - id: Not Valid\n", "Framing #1 .* needs an id"),
+        ("framings:\n  - id: plain\n    label: Plain\n    research: r\n", "Framing 'plain' .* needs a non-empty 'script'"),
+        ("framings:\n" + VALID_FRAMING + VALID_FRAMING, "repeats the id 'plain'"),
+        ("framings:\n" + VALID_FRAMING.replace("true", "false"), r"exactly one framing as default \(found 0\)"),
+    ],
+)
+def test_framing_catalog_rejects_invalid_files(tmp_path, catalog, error):
+    from app.framings import load_framings
+
+    path = tmp_path / "framings.yaml"
+    if catalog is not None:
+        path.write_text(catalog, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match=error):
+        load_framings(path)
 
 
 def test_prompt_loader_reads_and_renders_templates(tmp_path):

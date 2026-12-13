@@ -6,6 +6,7 @@ from pathlib import Path
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, url_for
 
 from .config import GENERATED_AUDIO_DIR, GENERATED_FEED_PATH, GENERATED_IMAGES_DIR, ensure_runtime_dirs, load_config
+from .framings import load_framings
 from .publisher import public_feed_url, rebuild_publish_outputs, rebuild_publish_outputs_and_maybe_deploy
 from .storage import create_topic, list_topics, request_publish, retry_topic, unpublish_topic
 from .worker import DummyWorker
@@ -33,9 +34,16 @@ def _image_mimetype(file_path: Path) -> str:
 def create_app() -> Flask:
     ensure_runtime_dirs()
     config = load_config()
+    # Fail at startup rather than on the first submit when the framing catalog is broken.
+    load_framings()
     app = Flask(__name__)
     app.config["APP_CONFIG"] = config
     app.config["WORKER"] = DummyWorker(config)
+
+    @app.context_processor
+    def _framing_context():
+        catalog = load_framings()
+        return {"framings": catalog.framings, "framing_label": catalog.label_for}
 
     def _recent_topics() -> list[dict]:
         recent_limit = config["ui"]["recent_topics_limit"]
@@ -54,6 +62,7 @@ def create_app() -> Flask:
         defaults = {
             "prompt": "",
             "instructions": "",
+            "framing": load_framings().default.id,
             "variant_overview": True,
             "variant_deep_dive": False,
         }
@@ -87,9 +96,10 @@ def create_app() -> Flask:
         overview = request.form.get("variant_overview") == "on"
         deep_dive = request.form.get("variant_deep_dive") == "on"
         instructions = request.form.get("instructions", "")
+        framing = request.form.get("framing", "")
 
         try:
-            create_topic(prompt=prompt, overview=overview, deep_dive=deep_dive, instructions=instructions)
+            create_topic(prompt=prompt, overview=overview, deep_dive=deep_dive, instructions=instructions, framing=framing)
         except ValueError as exc:
             message = str(exc)
             if _wants_async_response():
@@ -99,6 +109,7 @@ def create_app() -> Flask:
                 form_values={
                     "prompt": prompt,
                     "instructions": instructions,
+                    "framing": framing,
                     "variant_overview": overview,
                     "variant_deep_dive": deep_dive,
                 },

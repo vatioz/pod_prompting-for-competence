@@ -8,9 +8,8 @@ Use the research notes below as your grounding. Do not use web search or externa
 LISTENER:
     {listener_profile}
 
-LENS: software engineering
-    - Go deeper into mechanics, tradeoffs, failure modes, and practical engineering understanding.
-    - Stay pragmatic and favor real-world engineering detail over industry hype.
+LENS: {framing_label}
+{framing_script}
 
 EPISODE ROLE:
     - This deep dive assumes the overview already covered the basics, then goes deeper.

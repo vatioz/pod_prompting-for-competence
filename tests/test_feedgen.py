@@ -124,6 +124,7 @@ def test_feed_description_uses_research_summary_and_escaped_source_links(tmp_pat
     paragraphs = [p.text for p in description.findall("p")]
     assert paragraphs == [
         'Auto-generated overview episode for: Caching <prompts> & "tokens"',
+        "Framing: Software engineering",
         "Prompt caching reuses a shared prefix & cuts <latency>.",
         "Sources:",
     ]
@@ -138,7 +139,29 @@ def test_feed_description_uses_research_summary_and_escaped_source_links(tmp_pat
 def test_feed_description_falls_back_to_prompt_when_research_is_missing(tmp_path):
     topic = _published_topic(tmp_path)
     topic["research"]["path"] = str(tmp_path / "gone.md")
-    assert _render_item(tmp_path, topic).findtext("description") == "<p>Auto-generated overview episode for: Escaping &amp; ordering</p>"
+    assert _render_item(tmp_path, topic).findtext("description") == (
+        "<p>Auto-generated overview episode for: Escaping &amp; ordering</p><p>Framing: Software engineering</p>"
+    )
+
+
+def test_feed_shows_news_framing_and_dated_title(tmp_path):
+    topic = storage.create_topic("AI news", True, False, framing="news")
+    media = tmp_path / "episode.mp3"
+    media.write_bytes(b"audio")
+    topic["variants"]["overview"].update(status="published", audio_path=str(media))
+
+    item = _render_item(tmp_path, topic)
+
+    assert item.findtext("title") == f"Episode 001 — AI news — {storage.topic_date(topic)} — Overview"
+    assert "<p>Framing: News report</p>" in item.findtext("description")
+
+
+def test_feed_shows_raw_id_for_a_framing_removed_from_the_catalog(tmp_path):
+    topic = _published_topic(tmp_path)
+    topic["user_inputs"]["framing"] = "retired"
+    item = _render_item(tmp_path, topic)
+    assert item.findtext("title") == "Episode 001 — Escaping & ordering — Overview"
+    assert "<p>Framing: retired</p>" in item.findtext("description")
 
 
 def test_feed_reads_relocated_research_and_caps_summary_and_sources(tmp_path):
@@ -151,7 +174,7 @@ def test_feed_reads_relocated_research_and_caps_summary_and_sources(tmp_path):
 
     description = ElementTree.fromstring(f"<div>{_render_item(tmp_path, topic).findtext('description')}</div>")
 
-    summary = description.findall("p")[1].text
+    summary = description.findall("p")[2].text
     assert summary.endswith("word\u2026") and len(summary) <= feedgen.MAX_SUMMARY_CHARS + 1
     assert len(list(description.iter("a"))) == feedgen.MAX_SOURCE_LINKS
 
