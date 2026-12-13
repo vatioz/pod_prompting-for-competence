@@ -160,6 +160,15 @@ With Docker, `./runtime` on the host is mounted as `/data` in the container.
 Open:
 - `http://127.0.0.1:6001`
 
+### Published images
+
+CI publishes an image to GitHub Container Registry after the tests pass on every push to `main`:
+
+- `ghcr.io/vatioz/pod_prompting-for-competence:main` - the latest `main`
+- `ghcr.io/vatioz/pod_prompting-for-competence:sha-<7-char commit>` - one tag per commit, for pinned deployments and rollback
+
+To run a published image instead of building, point a compose file at the image and keep the same environment variables, port, and `/data` volume as `compose.yaml`. Pull requests are tested but not published.
+
 ## Network exposure
 
 The supported deployment is **localhost or a trusted private network**. The app has no login and no CSRF protection, and it is not meant to be reachable from the internet. Anyone who can reach the port can queue topics that spend your model and speech credits, retry failed work, and unpublish episodes, which changes the public feed.
