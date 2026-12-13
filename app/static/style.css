@@ -86,7 +86,8 @@ h2 {
   border: 1px solid #334155;
 }
 
-textarea {
+textarea,
+select {
   width: 100%;
   min-height: 8rem;
   padding: 12px;
@@ -94,6 +95,10 @@ textarea {
   border: 1px solid #374151;
   background: #0f172a;
   color: var(--text);
+}
+
+select {
+  min-height: 0;
 }
 
 button {
@@ -167,7 +172,8 @@ button.danger {
   overflow-wrap: anywhere;
 }
 
-.episode-badge {
+.episode-badge,
+.framing-badge {
   display: inline-flex;
   align-items: center;
   padding: 4px 10px;
@@ -176,6 +182,13 @@ button.danger {
   color: #bfdbfe;
   font-size: 0.85rem;
   font-weight: 700;
+}
+
+.framing-badge {
+  margin-left: 4px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .details-toggle {
@@ -291,20 +304,20 @@ pre {
 }
 
 
-.optional-steering {
+.optional-instructions {
   border: 1px solid #374151;
   border-radius: 12px;
   padding: 10px 12px;
   background: rgba(15, 23, 42, 0.45);
 }
 
-.optional-steering > summary {
+.optional-instructions > summary {
   cursor: pointer;
   font-weight: 600;
   margin-bottom: 8px;
 }
 
-.steering-text {
+.instructions-text {
   color: var(--text);
   white-space: pre-wrap;
 }

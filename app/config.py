@@ -23,7 +23,9 @@ GENERATED_IMAGES_DIR = GENERATED_DIR / "images"
 GENERATED_FEED_PATH = GENERATED_DIR / "feed.xml"
 
 DEFAULT_PROMPTS_DIR = BASE_DIR / "config" / "prompts"
-PROMPTS_DIR = Path(os.environ.get("POD_PROMPTS_DIR", str(RUNTIME_DIR / "config" / "prompts"))).resolve()
+PROMPTS_DIR = Path(os.environ.get("POD_PROMPTS_DIR", str(DEFAULT_PROMPTS_DIR))).resolve()
+LISTENER_PROFILE_PROMPT_PATH = PROMPTS_DIR / "listener_profile.txt"
+FRAMINGS_PATH = PROMPTS_DIR / "framings.yaml"
 RESEARCH_PROMPT_PATH = Path(
     os.environ.get("POD_RESEARCH_PROMPT_PATH", str(PROMPTS_DIR / "research_prompt.txt"))
 ).resolve()
@@ -179,7 +181,6 @@ def get_bind_port() -> int:
 def ensure_runtime_dirs() -> None:
     for path in [
         CONFIG_PATH.parent,
-        PROMPTS_DIR,
         TOPICS_PATH.parent,
         GENERATED_DIR,
         GENERATED_AUDIO_DIR,
@@ -191,9 +192,18 @@ def ensure_runtime_dirs() -> None:
 
     _seed_if_missing(BASE_DIR / "config" / "podcast.yaml", CONFIG_PATH)
     _seed_if_missing(BASE_DIR / "data" / "topics.yaml", TOPICS_PATH)
-    _seed_if_missing(DEFAULT_PROMPTS_DIR / "research_prompt.txt", RESEARCH_PROMPT_PATH)
-    _seed_if_missing(DEFAULT_PROMPTS_DIR / "script_overview_prompt.txt", SCRIPT_OVERVIEW_PROMPT_PATH)
-    _seed_if_missing(DEFAULT_PROMPTS_DIR / "script_deep_dive_prompt.txt", SCRIPT_DEEP_DIVE_PROMPT_PATH)
+    _warn_about_ignored_runtime_prompts()
+
+
+def _warn_about_ignored_runtime_prompts() -> None:
+    # Prompts used to be seeded into the runtime directory; those copies are no longer read.
+    legacy_dir = (RUNTIME_DIR / "config" / "prompts").resolve()
+    if legacy_dir != PROMPTS_DIR and any(legacy_dir.glob("*.txt")):
+        logger.warning(
+            "Ignoring prompt files in %s. Prompts are read from %s; set POD_PROMPTS_DIR to use custom prompts.",
+            legacy_dir,
+            PROMPTS_DIR,
+        )
 
 
 def _seed_if_missing(source: Path, destination: Path) -> None:

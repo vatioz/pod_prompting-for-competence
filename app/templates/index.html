@@ -24,16 +24,23 @@
           <label for="prompt">Prompt</label>
           <textarea id="prompt" name="prompt" rows="6" placeholder="e.g. MCP — practical engineer explanation, what problem it solves, alternatives, where it fits">{{ form_values.prompt }}</textarea>
 
+          <label for="framing">Framing</label>
+          <select id="framing" name="framing">
+            {% for framing in framings %}
+              <option value="{{ framing.id }}" {% if framing.id == form_values.framing %}selected{% endif %}>{{ framing.label }}</option>
+            {% endfor %}
+          </select>
+
           <div class="toggles">
             <label><input type="checkbox" name="variant_overview" {% if form_values.variant_overview %}checked{% endif %}> Overview</label>
             <label><input type="checkbox" name="variant_deep_dive" {% if form_values.variant_deep_dive %}checked{% endif %}> Deep Dive</label>
           </div>
 
-          <details class="optional-steering">
-            <summary>Optional steering</summary>
-            <label for="script_steering">Optional script steering</label>
-            <textarea id="script_steering" name="script_steering" rows="3" placeholder="e.g. Explain simply first, then connect to practical engineering tradeoffs.">{{ form_values.script_steering }}</textarea>
-            <p class="muted small">Used only for script writing. It does not change research behavior.</p>
+          <details class="optional-instructions">
+            <summary>Additional instructions</summary>
+            <label for="instructions">Additional instructions</label>
+            <textarea id="instructions" name="instructions" rows="3" placeholder="e.g. Focus on the EU angle and compare it to how VPNs work.">{{ form_values.instructions }}</textarea>
+            <p class="muted small">Used for both research and script writing.</p>
           </details>
 
           <button type="submit">Queue Topic</button>

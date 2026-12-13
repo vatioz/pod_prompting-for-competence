@@ -1,0 +1,59 @@
+# Framings are the angles a topic can be approached from. The submit form lists them
+# in this order, and exactly one must be marked `default: true`.
+#
+# - id: stored on each topic; renaming or removing an id makes its old topics fail
+#   on retry with an "Unknown framing" error
+# - research / script: inserted into the research prompt and both script prompts
+#   under "LENS: <label>". They can use {topic_prompt} and {topic_date}, which is
+#   the date the topic was submitted
+# - dated_titles: adds the submission date to episode titles, for topics that go stale
+framings:
+  - id: software_engineering
+    label: Software engineering
+    default: true
+    research: |
+      - prioritize current official docs, architecture notes, implementation guides, and credible practitioner writeups
+      - focus on concrete mechanisms, tradeoffs, failure modes, constraints, and production realities
+      - pull out examples, configuration patterns, decision criteria, gotchas, and terminology expansion
+      - prefer practical engineering detail over hype, marketing, or vague trend summaries
+      - under 'Why It Matters', include common engineer frustrations, production footguns, or financial implications
+      - under 'Examples', provide concrete architectural scenarios, configuration patterns, or pseudocode concepts
+      - under 'Caveats / Debates', cover tradeoffs, failure modes, and where the approach does not fit
+    script: |
+      - Skip entry-level programming basics, but explain the topic's own concepts properly instead of assuming them.
+      - Stay conversational and pragmatic. Focus on how it works and on real-world engineering tradeoffs, not industry hype.
+      - In an overview, build a mental model of the topic and the context around it.
+      - In a deep dive, go further into mechanics, tradeoffs, failure modes, and practical engineering understanding.
+
+  - id: general
+    label: General
+    research: |
+      - prioritize reputable explanatory sources: encyclopedias, academic and institutional sources, and quality journalism
+      - cover where the topic comes from, how it works, why people care about it, and where experts disagree
+      - prefer clear explanation and well-sourced facts over opinion pieces and listicles
+      - under 'Why It Matters', explain the practical, social, or historical significance
+      - under 'Examples', give concrete cases, events, or everyday situations that make the idea tangible
+      - under 'Caveats / Debates', cover open questions, competing views, and common misconceptions
+    script: |
+      - Speak like a well-read generalist explaining the topic to a curious, smart peer.
+      - Where it helps, follow the story: where it came from, how it works, why it matters, and what is still debated.
+      - Use software engineering analogies only when they genuinely clarify. Most of the time, explain the topic on its own terms.
+      - In a deep dive, go further into the mechanisms, the history, and the strongest arguments on each side of open debates.
+
+  - id: news
+    label: News report
+    dated_titles: true
+    research: |
+      - cover developments from the 14 days up to {topic_date}, unless the topic names a different period
+      - prioritize primary sources and established news outlets, and note when a claim rests on a single source
+      - give every development its date, and leave out older background unless the news cannot be understood without it
+      - under 'Key Concepts', list each significant development as its own item with its date
+      - under 'Why It Matters', explain what changed and who is affected
+      - under 'Examples', give concrete details, figures, and quotes from the reporting
+      - under 'Caveats / Debates', cover disputed claims, unconfirmed reports, and competing interpretations
+      - under 'Unresolved Questions', note what to watch next
+    script: |
+      - This is a news briefing as of {topic_date}. Say when each development happened.
+      - In an overview, cover the headlines: each significant development in a few sentences, with what happened and why it matters.
+      - In a deep dive, take each story in turn and add the details, the context, and what to watch next.
+      - Report rather than speculate, and say clearly when something is disputed or unconfirmed.

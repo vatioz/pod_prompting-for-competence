@@ -7,6 +7,7 @@ import re
 from xml.sax.saxutils import escape as _xml_escape
 
 from .config import GENERATED_AUDIO_DIR, GENERATED_FEED_PATH, GENERATED_RESEARCH_DIR, podcast_artwork_public_url
+from .framings import load_framings
 from .script_writer import spoken_text_from_markdown
 from .storage import load_state, topic_variant_title
 
@@ -106,7 +107,10 @@ def _published_items(state: dict, base_url: str) -> list[dict]:
 def _episode_description(topic: dict, variant_name: str) -> str:
     """Return an HTML episode description built from the topic and its research artifact."""
     research = _read_research_markdown(topic)
-    parts = [f"<p>Auto-generated {html.escape(variant_name.replace('_', ' '))} episode for: {html.escape(str(topic['prompt']))}</p>"]
+    parts = [
+        f"<p>Auto-generated {html.escape(variant_name.replace('_', ' '))} episode for: {html.escape(str(topic['prompt']))}</p>",
+        f"<p>Framing: {html.escape(load_framings().label_for(topic))}</p>",
+    ]
     summary = _research_summary(research)
     if summary:
         parts.append(f"<p>{html.escape(summary)}</p>")

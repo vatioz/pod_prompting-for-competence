@@ -43,13 +43,14 @@ def test_foundry_request_and_environment_fallbacks(module, topic, monkeypatch):
     assert payload["model"] == "model-test"
     assert payload["reasoning"] == {"effort": "low"}
     assert topic["prompt"] in payload["input"]
+    assert "Additional instructions from the listener:\nUse concrete examples" in payload["input"]
+    assert "experienced software engineer" in payload["input"]
     if module is research:
         assert payload["include"] == ["web_search_call.action.sources"]
         assert payload["tools"][0]["filters"] == {"allowed_domains": ["example.com"], "blocked_domains": ["blocked.example.com"]}
         assert payload["tools"][0]["user_location"] == {"country": "US"}
     else:
         assert "Research input" in payload["input"]
-        assert "Use concrete examples" in payload["input"]
         assert "tools" not in payload
 
 
@@ -128,7 +129,6 @@ def test_script_artifact_normalizes_bullets_and_missing_title(topic, tmp_path, m
     assert written.startswith("# " + storage.topic_variant_title(topic, "deep_dive") + "\n\nFirst mechanism.")
     assert "\n* " not in written and "\n- " not in written and "\n\n\n" not in written
     assert "Second mechanism." in script_writer.spoken_text_from_markdown(written)
-    assert script_writer._script_steering_block({}) == "Additional script steering: none"
 
 
 @pytest.mark.parametrize("markdown,spoken", [

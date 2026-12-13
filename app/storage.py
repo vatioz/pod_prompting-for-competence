@@ -12,6 +12,7 @@ import uuid
 import yaml
 
 from .config import TOPICS_PATH
+from .framings import load_framings
 
 DEFAULT_STATE = {"topics": []}
 
@@ -47,7 +48,28 @@ def topic_episode_label(topic: dict) -> str:
 
 def topic_variant_title(topic: dict, variant_name: str) -> str:
     label = "Overview" if variant_name == "overview" else "Deep Dive"
-    return f"{topic_episode_label(topic)} — {topic['prompt']} — {label}"
+    parts = [topic_episode_label(topic), topic["prompt"]]
+    if _has_dated_titles(topic):
+        parts.append(topic_date(topic))
+    parts.append(label)
+    return " — ".join(parts)
+
+
+def topic_date(topic: dict) -> str:
+    """Local calendar date the topic was submitted, as YYYY-MM-DD."""
+    created_at = str(topic.get("created_at") or "")
+    try:
+        return datetime.fromisoformat(created_at).astimezone().date().isoformat()
+    except ValueError:
+        return created_at[:10]
+
+
+def _has_dated_titles(topic: dict) -> bool:
+    try:
+        return load_framings().for_topic(topic).dated_titles
+    except ValueError:
+        # An unknown framing fails the research and script stages; titles stay undated.
+        return False
 
 
 def topic_artifact_stem(topic: dict, variant_name: str | None = None) -> str:
@@ -100,29 +122,32 @@ def get_topic(topic_id: str) -> dict | None:
     return None
 
 
-def create_topic(prompt: str, overview: bool, deep_dive: bool, script_steering: str = "") -> dict:
+def create_topic(prompt: str, overview: bool, deep_dive: bool, instructions: str = "", framing: str = "") -> dict:
     cleaned = prompt.strip()
     if not cleaned:
         raise ValueError("Prompt is required")
     if not overview and not deep_dive:
         raise ValueError("Select at least one episode variant")
+    # Store the resolved id so a later change of the default framing does not reframe old topics.
+    framing_id = load_framings().get(framing.strip()).id
 
     with _STATE_LOCK:
         state = load_state()
         next_episode_number = max((int(item["episode_number"]) for item in state["topics"]), default=0) + 1
-        normalized = _normalize_topic(_new_topic(cleaned, next_episode_number, overview, deep_dive, script_steering))
+        user_inputs = {"instructions": instructions, "framing": framing_id}
+        normalized = _normalize_topic(_new_topic(cleaned, next_episode_number, overview, deep_dive, user_inputs))
         state["topics"].append(normalized)
         save_state(state)
     return normalized
 
 
-def _new_topic(cleaned: str, episode_number: int, overview: bool, deep_dive: bool, script_steering: str) -> dict:
+def _new_topic(cleaned: str, episode_number: int, overview: bool, deep_dive: bool, user_inputs: dict) -> dict:
     return {
         "id": uuid.uuid4().hex[:10],
         "episode_number": episode_number,
         "slug": slugify(cleaned)[:80],
         "prompt": cleaned,
-        "user_inputs": {"script_steering": script_steering},
+        "user_inputs": user_inputs,
         "status": "queued",
         "deleted": False,
         "created_at": utc_now_iso(),
@@ -415,11 +440,15 @@ def _extract_episode_number(raw_value) -> int | None:
 
 def _normalize_user_inputs(user_inputs: dict | None) -> dict:
     normalized = deepcopy(user_inputs or {})
-    normalized["script_steering"] = _normalize_script_steering(normalized.get("script_steering"))
+    # Topics created before instructions applied to research stored them as script_steering.
+    legacy_steering = normalized.pop("script_steering", None)
+    normalized["instructions"] = _normalize_instructions(normalized.get("instructions") or legacy_steering)
+    # Topics created before framings existed have none and use the default framing.
+    normalized["framing"] = str(normalized.get("framing") or "").strip()
     return normalized
 
 
-def _normalize_script_steering(raw_value) -> str:
+def _normalize_instructions(raw_value) -> str:
     value = str(raw_value or "")
     value = re.sub(r"\s+", " ", value).strip()
     return value[:1000]

@@ -5,6 +5,7 @@
         <summary class="topic-summary">
           <div class="topic-summary-main">
             <span class="episode-badge">{{ "Episode %03d"|format(topic.episode_number) }}</span>
+            <span class="framing-badge">{{ framing_label(topic) }}</span>
             <strong class="topic-prompt">{{ topic.prompt }}</strong>
           </div>
           <div class="topic-summary-side">
@@ -16,12 +17,12 @@
         <div class="topic-body">
           <div class="meta">{{ topic.created_at }}</div>
 
-          {% if topic.user_inputs.script_steering %}
+          {% if topic.user_inputs.instructions %}
             <section class="stage-card">
               <div class="stage-header">
-                <strong>Script steering</strong>
+                <strong>Additional instructions</strong>
               </div>
-              <p class="stage-meta steering-text">{{ topic.user_inputs.script_steering }}</p>
+              <p class="stage-meta instructions-text">{{ topic.user_inputs.instructions }}</p>
             </section>
           {% endif %}
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib import error, request
 
 from .config import GENERATED_SCRIPTS_DIR, SCRIPT_DEEP_DIVE_PROMPT_PATH, SCRIPT_OVERVIEW_PROMPT_PATH
-from .prompt_loader import load_prompt_template, render_prompt_template
+from .prompt_loader import load_prompt_template, render_prompt_template, shared_prompt_values
 from .storage import topic_artifact_stem, topic_variant_title
 
 
@@ -176,11 +176,10 @@ def _foundry_script_prompt(topic: dict, variant_name: str, research_markdown: st
     return render_prompt_template(
         template,
         {
-            "topic_prompt": str(topic["prompt"]).strip(),
+            **shared_prompt_values(topic),
             "variant_label": "overview" if is_overview else "deep dive",
             "target_minutes": target_minutes,
             "script_title": topic_variant_title(topic, variant_name),
-            "script_steering_block": _script_steering_block(topic),
             "research_markdown": research_markdown.strip(),
         },
     )
@@ -220,11 +219,3 @@ def _extract_output_text(response: dict) -> str:
             if content.get("type") == "output_text" and isinstance(content.get("text"), str):
                 return content["text"]
     return ""
-
-
-
-def _script_steering_block(topic: dict) -> str:
-    steering = str((topic.get("user_inputs") or {}).get("script_steering") or "").strip()
-    if not steering:
-        return "Additional script steering: none"
-    return f"Additional script steering:\n{steering}"

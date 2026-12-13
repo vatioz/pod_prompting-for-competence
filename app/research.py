@@ -7,16 +7,16 @@ from pathlib import Path
 from urllib import error, request
 
 from .config import GENERATED_RESEARCH_DIR, RESEARCH_PROMPT_PATH
-from .prompt_loader import load_prompt_template, render_prompt_template
+from .prompt_loader import load_prompt_template, render_prompt_template, shared_prompt_values
 from .storage import topic_artifact_stem
 
 REQUIRED_HEADINGS = (
     "## Topic Statement",
     "## Key Concepts",
     "## Why It Matters",
-    "## Practical Examples",
-    "## Tradeoffs / Caveats",
-    "## Glossary / Jargon Expansion",
+    "## Examples",
+    "## Caveats / Debates",
+    "## Glossary",
     "## Source Notes",
     "## Unresolved Questions",
 )
@@ -126,12 +126,7 @@ def _responses_url(endpoint: str) -> str:
 
 def _foundry_research_prompt(topic: dict) -> str:
     template = load_prompt_template(RESEARCH_PROMPT_PATH)
-    return render_prompt_template(
-        template,
-        {
-            "topic_prompt": str(topic["prompt"]).strip(),
-        },
-    )
+    return render_prompt_template(template, shared_prompt_values(topic))
 
 
 def _extract_output_text(response: dict) -> str:
