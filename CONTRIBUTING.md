@@ -48,7 +48,7 @@ Read [docs/architecture.md](docs/architecture.md) before making non-trivial chan
 - **Never commit secrets.** No API keys, connection strings, or real endpoint hostnames — including in `config/podcast.yaml`, which is a committed seed file, and in test fixtures. Use `example.com`-style placeholders.
 - **Keep seed config safe by default.** `config/podcast.yaml` must not point at real infrastructure or enable remote deploys out of the box.
 - **Don't break resumability.** The worker skips stages already marked `done` with artifacts on disk. That is what makes retry cheap in tokens and API calls.
-- **Write topic state through `update_topic()`.** Don't load, edit, and `save_state()` the whole file yourself, and don't make network calls inside an update. See [Concurrent writes](docs/architecture.md#concurrent-writes).
+- **Write topic state through `create_topic()` or `update_topic()`.** Don't write to the database directly, and don't make network calls or other topic writes inside an update. See [Concurrent writes](docs/architecture.md#concurrent-writes).
 - **Match the surrounding style.** No formatter is enforced; just don't reformat unrelated code.
 
 ## Pull requests
@@ -59,7 +59,7 @@ Keep PRs focused on one thing, and describe what you changed and why. If you're 
 
 ## Reporting bugs and requesting features
 
-Use the issue templates. For bugs, the most useful thing you can include is your `podcast.yaml` with secrets removed, and the relevant stage error text — each stage stores its own `error` field in `runtime/data/topics.yaml`.
+Use the issue templates. For bugs, the most useful thing you can include is your `podcast.yaml` with secrets removed, and the relevant stage error text. The UI shows the topic's last error. Each stage also stores its own `error` field in the topic database, which you can read from inside the container with `docker exec -it <container> python -m sqlite3 /data/data/topics.sqlite3`.
 
 ## Security
 

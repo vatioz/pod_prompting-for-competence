@@ -4,7 +4,7 @@ This document describes how the app is actually built today. For setup and usage
 
 ## Overview
 
-A single Flask process serves the web UI and podcast feed, and runs an in-process background worker thread that turns queued topics into published episodes. All state lives on disk as YAML and Markdown files under a runtime directory — there is no database, queue broker, or separate worker service.
+A single Flask process serves the web UI and podcast feed, and runs an in-process background worker thread that turns queued topics into published episodes. All state lives on disk under a runtime directory: topic state in one SQLite file, configuration in YAML, and generated artifacts as Markdown and audio files. There is no database server, queue broker, or separate worker service.
 
 ```
 submit topic  ->  research  ->  script  ->  TTS  ->  publish
@@ -18,16 +18,17 @@ submit topic  ->  research  ->  script  ->  TTS  ->  publish
 
 `create_app()` in `app/app.py` does the following on startup:
 
-1. `ensure_runtime_dirs()` creates the runtime tree and seeds missing files from `config/` and `data/`
-2. loads `runtime/config/podcast.yaml` merged over `DEFAULT_CONFIG` in `app/config.py`
-3. constructs and starts the worker thread
-4. rebuilds publish outputs so a feed exists immediately
+1. `ensure_runtime_dirs()` creates the runtime tree and seeds a missing `podcast.yaml` from `config/`
+2. `init_db()` creates or migrates the topic database and imports a legacy `topics.yaml` once (see [State and storage](#state-and-storage))
+3. loads `runtime/config/podcast.yaml` merged over `DEFAULT_CONFIG` in `app/config.py`
+4. constructs and starts the worker thread
+5. rebuilds publish outputs so a feed exists immediately
 
 The worker (`app/worker.py`) runs as a daemon thread. It polls every `worker.poll_seconds` and is woken immediately by an event after submit, retry, or a publish request. It processes one topic per iteration and loops without sleeping while work remains.
 
 Work means a topic or enabled variant in `queued` or `processing`, or a `generated` variant that should be published. A generated variant counts only when `publishing.auto_publish` is true or its publish stage is `requested`. With auto-publish off, the Publish button on the variant card posts to `/topics/<id>/variants/<name>/publish`, which sets that status and wakes the worker. Failed variants are not work. They wait until Retry queues them again.
 
-Because the worker shares the Flask process, running multiple app replicas against the same runtime directory is not supported. See [Concurrent writes](#concurrent-writes) for why.
+Run exactly one app process per runtime directory, because it runs the only worker. Two workers would claim the same queued topic. Other processes, such as the planned MCP server, may insert topics into the same database. The worker's wake event does not reach across processes, so it picks those topics up on its next poll, within `worker.poll_seconds`. See [Concurrent writes](#concurrent-writes).
 
 ## Pipeline stages
 
@@ -90,7 +91,7 @@ Real-time Azure synthesis stops at 10 minutes of audio, so `tts.mode` picks the 
 
 When the target is `azure_static` **and** `publishing.deploy_enabled` is true, the bundle is uploaded by `app/azure_static_uploader.py` to Blob Storage static website hosting.
 
-The publish bundle is deleted and rebuilt on every publish. It is derived state — the source of truth is `runtime/data/topics.yaml` plus the generated artifacts.
+The publish bundle is deleted and rebuilt on every publish. It is derived state — the source of truth is the topic database (`runtime/data/topics.sqlite3`) plus the generated artifacts.
 
 ### Feed contents
 
@@ -110,7 +111,15 @@ Credentials come only from a connection string in the env var named by `publishi
 
 ## State and storage
 
-`runtime/data/topics.yaml` is the single source of truth for topic state. `app/storage.py` writes it atomically (write to a temp file in the same directory, then `os.replace`) so a crash mid-write cannot truncate it.
+`runtime/data/topics.sqlite3` (`POD_DB_PATH`) is the single source of truth for topic state. `app/storage.py` owns it and uses the stdlib `sqlite3` module.
+
+The database has one `topics` table. `id`, `episode_number` (unique), `status`, `deleted`, `created_at`, and `updated_at` are real columns. Everything else is one JSON document in the `body` column. Nothing queries inside the stage dicts, and their shape changes with providers, so a field moves to its own column only when a query needs it. Readers get the same topic dicts as before: `load_state()` returns a read-only snapshot in creation order, and `get_topic()` and `list_topics()` return single topics or pages.
+
+The schema version is `PRAGMA user_version`. `_MIGRATIONS` in `app/storage.py` holds one function per version step; add new steps at the end. Only the app runs them, through `init_db()` at startup. Any other process that opens the database fails with a clear error if the file is missing or at another version.
+
+When the database does not exist yet and `runtime/data/topics.yaml` (`POD_TOPICS_PATH`) does, `init_db()` imports it in one transaction. The import runs the full legacy normalization, including episode numbers inferred from artifact names, then renames the file to `topics.yaml.imported` so it is never imported again. If the import fails, the app logs a warning, starts with an empty database, and leaves the YAML in place for manual recovery.
+
+Only processes on the same OS kernel may open the database. SQLite's WAL mode relies on shared memory and file locks that do not work between Windows and the Docker Desktop VM. With Docker, every process that touches the database runs inside the container, for example `docker exec -i <container> python scripts/run_mcp.py`. Never open the live file from a Windows tool through the bind mount. To inspect it, run `docker exec -it <container> python -m sqlite3 /data/data/topics.sqlite3`.
 
 Each topic holds `id`, `slug`, `prompt`, `status`, `deleted`, timestamps, `last_error`, `user_inputs`, a `research` stage dict, and a `variants` dict. Each variant holds `enabled`, `status`, and separate `script`, `audio`, and `publish` stage dicts, each with its own `status` and `error`.
 
@@ -121,13 +130,11 @@ Topic status is derived from its variants via `recompute_topic_status()` rather 
 
 ### Concurrent writes
 
-Waitress request threads and the worker thread all write `topics.yaml`. Every write goes through `create_topic()` or `update_topic()` in `app/storage.py`. Each one holds a process-wide lock for its whole load, change, and save cycle, so two writers can't overwrite each other. `update_topic()` changes `updated_at` only on the topic it updates.
+Waitress request threads, the worker thread, and other processes all write the same database. Every write goes through `create_topic()` or `update_topic()` in `app/storage.py`, each in its own `BEGIN IMMEDIATE` transaction on a connection in WAL mode. SQLite lets one writer in at a time; the others wait up to `BUSY_TIMEOUT_SECONDS` (30 s) instead of overwriting each other. `create_topic()` assigns the next episode number inside its insert transaction, and the unique column backs that up. `update_topic()` reads, changes, and saves one row in one transaction, and changes `updated_at` only on that topic. If the updater raises, the transaction rolls back.
 
-The lock is never held during Foundry, speech, or Blob Storage calls. The worker saves before and after each stage, not during it. Publishing marks the variant's publish stage `processing`, rebuilds and deploys the bundle from a snapshot, then saves only that variant's outcome. A topic submitted during a slow upload survives.
+The write transaction is never held during Foundry, speech, or Blob Storage calls. The worker saves before and after each stage, not during it. Publishing marks the variant's publish stage `processing`, rebuilds and deploys the bundle from a snapshot, then saves only that variant's outcome. A topic submitted during a slow upload survives.
 
-New code that changes topic state should do the same: call `update_topic()` with a function that only edits the topic dict, and make network calls between updates.
-
-The lock covers one process. Run exactly one app process (the Waitress server from `scripts/run_app.py`, which also runs the worker) per runtime directory. A second app process or a standalone worker pointed at the same `topics.yaml` can still lose updates. Before splitting the app and worker into separate processes or running replicas, move topic state to a transactional store such as SQLite.
+New code that changes topic state should do the same: call `update_topic()` with a function that only edits the topic dict, and make network calls between updates. The updater must not write topics itself; a second write from inside it waits on its own transaction until the busy timeout fails it.
 
 ### Resumability
 
@@ -137,7 +144,7 @@ Stage state is what makes retry cheap. On retry, the worker checks whether each 
 
 `DEFAULT_CONFIG` in `app/config.py` is the base. `runtime/config/podcast.yaml` is deep-merged over it, then normalized (URLs stripped of trailing slashes, booleans coerced, path prefixes cleaned).
 
-`config/podcast.yaml` and `data/topics.yaml` are copied into `runtime/` **only when the destination does not exist**. Editing a seed file never overwrites live runtime state.
+`config/podcast.yaml` is copied into `runtime/` **only when the destination does not exist**. Editing the seed file never overwrites live runtime state. Topic state is not seeded; `init_db()` creates an empty database.
 
 Prompt templates are not seeded. `PROMPTS_DIR` defaults to `config/prompts/` in the app, so prompt changes ship with the code. `POD_PROMPTS_DIR` or the per-file `POD_*_PROMPT_PATH` variables point the app at custom prompts. Older versions copied prompts into `runtime/config/prompts/`; those copies are ignored, and `ensure_runtime_dirs()` logs a warning when it finds them.
 
@@ -166,4 +173,4 @@ There is **no authentication or CSRF protection on any route**, by design. The a
 
 ## Testing
 
-`tests/` covers the pipeline stages, storage atomicity, feed generation, retry semantics, publishing targets, the Azure uploader guardrails, and the web UI. External services are stubbed — the suite makes no network calls and needs no API keys.
+`tests/` covers the pipeline stages, cross-process storage writes and the YAML import, feed generation, retry semantics, publishing targets, the Azure uploader guardrails, and the web UI. External services are stubbed — the suite makes no network calls and needs no API keys.
