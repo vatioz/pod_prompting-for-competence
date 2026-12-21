@@ -23,3 +23,6 @@ runtime-test/
 .DS_Store
 .vscode/
 .idea/
+
+# Topic database when POD_RUNTIME_DIR is unset (runtime defaults to the repo root)
+data/topics.sqlite3*
