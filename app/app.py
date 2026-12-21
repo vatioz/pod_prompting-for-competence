@@ -8,7 +8,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 from .config import GENERATED_AUDIO_DIR, GENERATED_FEED_PATH, GENERATED_IMAGES_DIR, ensure_runtime_dirs, load_config
 from .framings import load_framings
 from .publisher import public_feed_url, rebuild_publish_outputs, rebuild_publish_outputs_and_maybe_deploy
-from .storage import create_topic, list_topics, request_publish, retry_topic, unpublish_topic
+from .storage import create_topic, init_db, list_topics, request_publish, retry_topic, unpublish_topic
 from .worker import DummyWorker
 
 
@@ -33,6 +33,7 @@ def _image_mimetype(file_path: Path) -> str:
 
 def create_app() -> Flask:
     ensure_runtime_dirs()
+    init_db()
     config = load_config()
     # Fail at startup rather than on the first submit when the framing catalog is broken.
     load_framings()

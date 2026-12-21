@@ -39,7 +39,6 @@ def _write_runtime_fixture(runtime_dir: Path, *, target: str = "azure_static", p
     ]
     (runtime_dir / "config" / "podcast.yaml").write_text("\n".join(lines), encoding="utf-8")
     (runtime_dir / "config" / "assets" / "show-cover.png").write_bytes(b"\x89PNGtest-image")
-    (runtime_dir / "data" / "topics.yaml").write_text("topics: []\n", encoding="utf-8")
 
 
 def _reload_modules():

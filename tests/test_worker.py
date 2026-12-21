@@ -212,9 +212,8 @@ def test_worker_marks_publish_stage_failure_with_upstream_errors_unchanged(pipel
 def test_worker_network_stages_leave_other_topics_writable_and_untouched(pipeline, monkeypatch, stage):
     worker, _, topic = pipeline
     other = storage.create_topic("Unrelated topic", True, False)
-    state = storage.load_state()
-    next(item for item in state["topics"] if item["id"] == other["id"])["updated_at"] = "2026-01-01T00:00:00+00:00"
-    storage.save_state(state)
+    with storage._write() as conn:
+        conn.execute("UPDATE topics SET updated_at = ? WHERE id = ?", ("2026-01-01T00:00:00+00:00", other["id"]))
     function = {"research": "generate_research_markdown", "script": "generate_script_markdown", "audio": "synthesize_script_to_mp3"}[stage]
     stage_call = getattr(worker_module, function)
     created = []
@@ -246,8 +245,8 @@ def test_generated_variants_wait_for_a_publish_request_without_spinning(pipeline
     assert worker.process_once() is True
     assert storage.get_topic(topic["id"])["status"] == "generated"
     saves = []
-    save_state = storage.save_state
-    monkeypatch.setattr(storage, "save_state", lambda state: (saves.append(True), save_state(state)))
+    write = storage._write
+    monkeypatch.setattr(storage, "_write", lambda: (saves.append(True), write())[1])
 
     assert worker.process_once() is False
     assert saves == []

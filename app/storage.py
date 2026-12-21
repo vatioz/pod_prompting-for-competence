@@ -1,25 +1,29 @@
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
-from pathlib import Path
-import os
+import json
+import logging
 import re
-import tempfile
-import threading
+import sqlite3
 import uuid
 
 import yaml
 
-from .config import TOPICS_PATH
+from .config import DB_PATH, TOPICS_PATH
 from .framings import load_framings
 
-DEFAULT_STATE = {"topics": []}
+logger = logging.getLogger(__name__)
 
-# Serializes load-modify-save cycles between the web request threads and the worker
-# thread. It only covers this process: a second app or worker process sharing the same
-# topics.yaml can still overwrite updates. Never hold it across network calls.
-_STATE_LOCK = threading.RLock()
+# Topic state lives in SQLite (WAL mode). Every write runs in a BEGIN IMMEDIATE transaction,
+# so writers in other threads or processes queue for up to BUSY_TIMEOUT_SECONDS instead of
+# overwriting each other. Only processes on the same OS kernel may share the file: inside
+# Docker that means inside the container, never a Windows tool reading the bind mount.
+BUSY_TIMEOUT_SECONDS = 30
+SCHEMA_VERSION = 1
+_COLUMNS = ("id", "episode_number", "status", "deleted", "created_at", "updated_at")
+_SELECT_TOPICS = f"SELECT {', '.join(_COLUMNS)}, body FROM topics"
 
 
 def utc_now_iso() -> str:
@@ -77,49 +81,164 @@ def topic_artifact_stem(topic: dict, variant_name: str | None = None) -> str:
     return f"{prefix}-{variant_name}-{topic['id']}" if variant_name else f"{prefix}-{topic['id']}"
 
 
-def load_state() -> dict:
-    if not TOPICS_PATH.exists():
-        return deepcopy(DEFAULT_STATE)
-    with TOPICS_PATH.open("r", encoding="utf-8") as handle:
-        data = yaml.safe_load(handle) or {}
-    if "topics" not in data or not isinstance(data["topics"], list):
-        data["topics"] = []
-    data["topics"] = _normalize_topics(data["topics"])
-    return data
+def init_db() -> None:
+    """Create or migrate the topic database, then import ``topics.yaml`` once.
+
+    Only the app process calls this, at startup. Other processes open the existing database
+    and fail if it is missing or at another schema version.
+    """
+    is_new = not DB_PATH.exists()
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(DB_PATH, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"Topic database {DB_PATH} is at schema version {version}, newer than this app ({SCHEMA_VERSION})"
+                )
+            for migrate in _MIGRATIONS[version:]:
+                migrate(conn)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
+    if is_new and TOPICS_PATH.exists():
+        _import_yaml()
 
 
-def save_state(state: dict) -> None:
-    normalized = {"topics": _normalize_topics(state.get("topics", []))}
-    TOPICS_PATH.parent.mkdir(parents=True, exist_ok=True)
+def _migration_1_create_topics(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE topics (
+            id TEXT PRIMARY KEY,
+            episode_number INTEGER NOT NULL UNIQUE,
+            status TEXT NOT NULL,
+            deleted INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            body TEXT NOT NULL
+        )
+        """
+    )
 
-    fd, temp_path = tempfile.mkstemp(prefix=f".{TOPICS_PATH.name}.", suffix=".tmp", dir=str(TOPICS_PATH.parent))
-    temp_file = Path(temp_path)
+
+# Index n upgrades the schema from user_version n to n + 1. Append, never reorder.
+_MIGRATIONS = [_migration_1_create_topics]
+
+
+def _import_yaml() -> None:
+    """Copy legacy ``topics.yaml`` state into the new database and rename the file.
+
+    On failure the database stays empty and the YAML stays in place for manual recovery.
+    """
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            yaml.safe_dump(normalized, handle, sort_keys=False, allow_unicode=True)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp_file, TOPICS_PATH)
-    except Exception:
-        if temp_file.exists():
-            temp_file.unlink()
-        raise
+        with TOPICS_PATH.open("r", encoding="utf-8") as handle:
+            data = yaml.safe_load(handle) or {}
+        topics = data.get("topics", []) if isinstance(data, dict) else None
+        if not isinstance(topics, list):
+            raise ValueError("expected a mapping with a 'topics' list")
+        _insert_topics(topics)
+    except Exception as exc:
+        logger.warning("Could not import %s, starting with an empty topic database: %s", TOPICS_PATH, exc)
+        return
+    TOPICS_PATH.replace(TOPICS_PATH.with_name(f"{TOPICS_PATH.name}.imported"))
+    logger.info("Imported %d topics from %s into %s", len(topics), TOPICS_PATH, DB_PATH)
+
+
+def _insert_topics(topics: list[dict]) -> None:
+    """Normalize legacy topics as one list (episode numbers included) and insert them in order."""
+    normalized = _normalize_topics(topics)
+    with _write() as conn:
+        for topic in normalized:
+            _insert_topic(conn, topic)
+
+
+def _connect() -> sqlite3.Connection:
+    if not DB_PATH.exists():
+        raise RuntimeError(f"Topic database {DB_PATH} is missing. Start the app first; it creates the database.")
+    conn = sqlite3.connect(f"{DB_PATH.as_uri()}?mode=rw", uri=True, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version != SCHEMA_VERSION:
+        conn.close()
+        raise RuntimeError(
+            f"Topic database {DB_PATH} is at schema version {version}, expected {SCHEMA_VERSION}. "
+            "Start the app first; it migrates the database."
+        )
+    return conn
+
+
+@contextmanager
+def _write():
+    with closing(_connect()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
+
+
+def _select_topics(where: str = "", params: tuple = (), *, conn: sqlite3.Connection | None = None) -> list[dict]:
+    query = f"{_SELECT_TOPICS} {where}"
+    if conn is not None:
+        return [_row_to_topic(row) for row in conn.execute(query, params)]
+    with closing(_connect()) as own_conn:
+        return [_row_to_topic(row) for row in own_conn.execute(query, params)]
+
+
+def _row_to_topic(row: tuple) -> dict:
+    topic = json.loads(row[-1])
+    topic.update(zip(_COLUMNS, row[:-1]))
+    topic["deleted"] = bool(topic["deleted"])
+    return topic
+
+
+def _topic_row(topic: dict) -> tuple:
+    body = {key: value for key, value in topic.items() if key not in _COLUMNS}
+    return (
+        int(topic["episode_number"]),
+        topic["status"],
+        int(bool(topic["deleted"])),
+        str(topic["created_at"]),
+        str(topic["updated_at"]),
+        json.dumps(body, ensure_ascii=False, default=str),
+        topic["id"],
+    )
+
+
+def _insert_topic(conn: sqlite3.Connection, topic: dict) -> None:
+    conn.execute(
+        "INSERT INTO topics (episode_number, status, deleted, created_at, updated_at, body, id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        _topic_row(topic),
+    )
+
+
+def _save_topic(conn: sqlite3.Connection, topic: dict) -> None:
+    conn.execute(
+        "UPDATE topics SET episode_number = ?, status = ?, deleted = ?, created_at = ?, updated_at = ?, body = ? WHERE id = ?",
+        _topic_row(topic),
+    )
+
+
+def load_state() -> dict:
+    """Read-only snapshot of every topic in creation order. Write through ``update_topic``."""
+    return {"topics": _select_topics("ORDER BY rowid")}
 
 
 def list_topics(limit: int | None = None, *, include_deleted: bool = False) -> list[dict]:
-    state = load_state()
-    topics = list(reversed(state["topics"]))
-    if not include_deleted:
-        topics = [topic for topic in topics if not topic.get("deleted")]
-    return topics[:limit] if limit else topics
+    where = "" if include_deleted else "WHERE deleted = 0"
+    if limit:
+        return _select_topics(f"{where} ORDER BY rowid DESC LIMIT ?", (limit,))
+    return _select_topics(f"{where} ORDER BY rowid DESC")
 
 
 def get_topic(topic_id: str) -> dict | None:
-    state = load_state()
-    for topic in state["topics"]:
-        if topic["id"] == topic_id:
-            return topic
-    return None
+    topics = _select_topics("WHERE id = ?", (topic_id,))
+    return topics[0] if topics else None
 
 
 def create_topic(prompt: str, overview: bool, deep_dive: bool, instructions: str = "", framing: str = "") -> dict:
@@ -131,13 +250,11 @@ def create_topic(prompt: str, overview: bool, deep_dive: bool, instructions: str
     # Store the resolved id so a later change of the default framing does not reframe old topics.
     framing_id = load_framings().get(framing.strip()).id
 
-    with _STATE_LOCK:
-        state = load_state()
-        next_episode_number = max((int(item["episode_number"]) for item in state["topics"]), default=0) + 1
+    with _write() as conn:
+        next_episode_number = conn.execute("SELECT COALESCE(MAX(episode_number), 0) + 1 FROM topics").fetchone()[0]
         user_inputs = {"instructions": instructions, "framing": framing_id}
         normalized = _normalize_topic(_new_topic(cleaned, next_episode_number, overview, deep_dive, user_inputs))
-        state["topics"].append(normalized)
-        save_state(state)
+        _insert_topic(conn, normalized)
     return normalized
 
 
@@ -169,20 +286,19 @@ def update_topic(topic_id: str, updater) -> dict | None:
     """Apply ``updater`` to one topic and save it, serialized with other writers.
 
     Only the updated topic's ``updated_at`` changes. If ``updater`` raises, nothing is saved.
-    The updater runs while the state lock is held, so it must not make network calls.
+    The updater runs inside a database write transaction that blocks every other writer,
+    so it must not make network calls or write topics itself.
     """
-    with _STATE_LOCK:
-        state = load_state()
-        for idx, topic in enumerate(state["topics"]):
-            if topic["id"] == topic_id:
-                topic_copy = deepcopy(topic)
-                updater(topic_copy)
-                topic_copy["updated_at"] = utc_now_iso()
-                topic_copy = _normalize_topic(topic_copy)
-                state["topics"][idx] = topic_copy
-                save_state(state)
-                return topic_copy
-    return None
+    with _write() as conn:
+        topics = _select_topics("WHERE id = ?", (topic_id,), conn=conn)
+        if not topics:
+            return None
+        topic = topics[0]
+        updater(topic)
+        topic["updated_at"] = utc_now_iso()
+        topic = _normalize_topic(topic)
+        _save_topic(conn, topic)
+    return topic
 
 
 def retry_topic(topic_id: str) -> dict | None:

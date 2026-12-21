@@ -40,7 +40,6 @@ def _write_runtime_fixture(runtime_dir: Path) -> None:
         ),
         encoding="utf-8",
     )
-    (runtime_dir / "data" / "topics.yaml").write_text("topics: []\n", encoding="utf-8")
 
 
 def _reload_modules():

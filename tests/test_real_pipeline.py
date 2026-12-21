@@ -254,7 +254,6 @@ def _write_runtime_fixture(
         ),
         encoding="utf-8",
     )
-    (runtime_dir / "data" / "topics.yaml").write_text("topics: []\n", encoding="utf-8")
 
 
 def _reload_modules():
@@ -330,7 +329,7 @@ def test_generate_research_creates_structured_non_placeholder_markdown(tmp_path,
         server.server_close()
 
 
-def test_storage_load_state_migrates_legacy_variant_schema(tmp_path, monkeypatch):
+def test_storage_import_migrates_legacy_variant_schema(tmp_path, monkeypatch):
     runtime_dir = tmp_path / "runtime"
     _write_runtime_fixture(runtime_dir, "https://example.com", "http://127.0.0.1:9")
     monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
@@ -361,7 +360,7 @@ def test_storage_load_state_migrates_legacy_variant_schema(tmp_path, monkeypatch
             }
         ]
     }
-    modules["storage"].save_state(legacy_state)
+    modules["storage"]._insert_topics(legacy_state["topics"])
 
     loaded = modules["storage"].load_state()
     overview = loaded["topics"][0]["variants"]["overview"]
@@ -412,7 +411,7 @@ def test_storage_normalizes_voice_and_voice_id_for_multi_provider_audio_metadata
             }
         ]
     }
-    modules["storage"].save_state(state)
+    modules["storage"]._insert_topics(state["topics"])
 
     loaded = modules["storage"].load_state()
     audio = loaded["topics"][0]["variants"]["overview"]["audio"]
@@ -432,47 +431,45 @@ def test_create_topic_assigns_next_episode_number_from_existing_numbered_artifac
     modules = _reload_modules()
     storage = modules["storage"]
 
-    storage.save_state(
-        {
-            "topics": [
-                {
-                    "id": "old001",
-                    "slug": "llm-caching",
-                    "prompt": "LLM caching",
-                    "status": "published",
-                    "deleted": False,
-                    "created_at": "2026-06-13T00:00:00+00:00",
-                    "updated_at": "2026-06-13T00:00:00+00:00",
-                    "last_error": None,
-                    "research": {"status": "done", "path": "/data/generated/research/001_llm-caching-old001.md", "error": None},
-                    "variants": {
-                        "overview": {
-                            "enabled": True,
-                            "status": "published",
-                            "script": {"status": "done", "path": "/data/generated/scripts/001_llm-caching-overview-old001.md", "model": "gpt", "error": None},
-                            "audio": {"status": "done", "path": "/data/generated/audio/001_llm-caching-overview-old001.mp3", "provider": "elevenlabs", "voice": "v", "voice_id": "v", "model": None, "segment_count": 1, "duration_seconds": None, "error": None},
-                            "publish": {"status": "done", "public_url": "https://example.com/audio/001_llm-caching-overview-old001.mp3", "completed_at": "2026-06-13T00:00:00+00:00", "error": None},
-                        },
-                        "deep_dive": {"enabled": False},
+    storage._insert_topics(
+        [
+            {
+                "id": "old001",
+                "slug": "llm-caching",
+                "prompt": "LLM caching",
+                "status": "published",
+                "deleted": False,
+                "created_at": "2026-06-13T00:00:00+00:00",
+                "updated_at": "2026-06-13T00:00:00+00:00",
+                "last_error": None,
+                "research": {"status": "done", "path": "/data/generated/research/001_llm-caching-old001.md", "error": None},
+                "variants": {
+                    "overview": {
+                        "enabled": True,
+                        "status": "published",
+                        "script": {"status": "done", "path": "/data/generated/scripts/001_llm-caching-overview-old001.md", "model": "gpt", "error": None},
+                        "audio": {"status": "done", "path": "/data/generated/audio/001_llm-caching-overview-old001.mp3", "provider": "elevenlabs", "voice": "v", "voice_id": "v", "model": None, "segment_count": 1, "duration_seconds": None, "error": None},
+                        "publish": {"status": "done", "public_url": "https://example.com/audio/001_llm-caching-overview-old001.mp3", "completed_at": "2026-06-13T00:00:00+00:00", "error": None},
                     },
+                    "deep_dive": {"enabled": False},
                 },
-                {
-                    "id": "old003",
-                    "slug": "opencode",
-                    "prompt": "OpenCode",
-                    "status": "queued",
-                    "deleted": False,
-                    "created_at": "2026-06-14T00:00:00+00:00",
-                    "updated_at": "2026-06-14T00:00:00+00:00",
-                    "last_error": None,
-                    "research": {"status": "queued", "path": "/data/generated/research/003_opencode-old003.md", "error": None},
-                    "variants": {
-                        "overview": {"enabled": True},
-                        "deep_dive": {"enabled": False},
-                    },
+            },
+            {
+                "id": "old003",
+                "slug": "opencode",
+                "prompt": "OpenCode",
+                "status": "queued",
+                "deleted": False,
+                "created_at": "2026-06-14T00:00:00+00:00",
+                "updated_at": "2026-06-14T00:00:00+00:00",
+                "last_error": None,
+                "research": {"status": "queued", "path": "/data/generated/research/003_opencode-old003.md", "error": None},
+                "variants": {
+                    "overview": {"enabled": True},
+                    "deep_dive": {"enabled": False},
                 },
-            ]
-        }
+            },
+        ]
     )
 
     topic = storage.create_topic(prompt="Episode numbering", overview=True, deep_dive=False)
@@ -492,45 +489,42 @@ def test_create_topic_persists_and_normalizes_optional_instructions(tmp_path, mo
     modules = _reload_modules()
     storage = modules["storage"]
 
-    topic = storage.create_topic(
+    storage._insert_topics(
+        [
+            {
+                "id": "legacy-topic",
+                "episode_number": 9,
+                "slug": "legacy-topic",
+                "prompt": "Legacy topic",
+                "status": "queued",
+                "deleted": False,
+                "created_at": "2026-06-15T00:00:00+00:00",
+                "updated_at": "2026-06-15T00:00:00+00:00",
+                "last_error": None,
+                "research": {"status": "queued", "path": None, "error": None},
+                "variants": {"overview": {"enabled": True}, "deep_dive": {"enabled": False}},
+            },
+            {
+                "id": "steered-topic",
+                "episode_number": 10,
+                "slug": "steered-topic",
+                "prompt": "Legacy topic",
+                "status": "queued",
+                "deleted": False,
+                "created_at": "2026-06-15T00:00:00+00:00",
+                "updated_at": "2026-06-15T00:00:00+00:00",
+                "last_error": None,
+                "user_inputs": {"script_steering": "  Focus on   failure modes.  "},
+                "research": {"status": "queued", "path": None, "error": None},
+                "variants": {"overview": {"enabled": True}, "deep_dive": {"enabled": False}},
+            },
+        ]
+    )
+    storage.create_topic(
         prompt="MCP for agent tools",
         overview=True,
         deep_dive=False,
         instructions="  Explain like I'm 5 first, then connect it back to real systems.  ",
-    )
-    storage.save_state(
-        {
-            "topics": [
-                {
-                    "id": "legacy-topic",
-                    "episode_number": 9,
-                    "slug": "legacy-topic",
-                    "prompt": "Legacy topic",
-                    "status": "queued",
-                    "deleted": False,
-                    "created_at": "2026-06-15T00:00:00+00:00",
-                    "updated_at": "2026-06-15T00:00:00+00:00",
-                    "last_error": None,
-                    "research": {"status": "queued", "path": None, "error": None},
-                    "variants": {"overview": {"enabled": True}, "deep_dive": {"enabled": False}},
-                },
-                {
-                    "id": "steered-topic",
-                    "episode_number": 10,
-                    "slug": "steered-topic",
-                    "prompt": "Legacy topic",
-                    "status": "queued",
-                    "deleted": False,
-                    "created_at": "2026-06-15T00:00:00+00:00",
-                    "updated_at": "2026-06-15T00:00:00+00:00",
-                    "last_error": None,
-                    "user_inputs": {"script_steering": "  Focus on   failure modes.  "},
-                    "research": {"status": "queued", "path": None, "error": None},
-                    "variants": {"overview": {"enabled": True}, "deep_dive": {"enabled": False}},
-                },
-                topic,
-            ]
-        }
     )
 
     loaded = storage.load_state()
