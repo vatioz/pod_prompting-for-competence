@@ -43,6 +43,18 @@
             <p class="muted small">Used for both research and script writing.</p>
           </details>
 
+          <details class="optional-instructions">
+            <summary>Period and reference</summary>
+            <label for="period_start">Period start</label>
+            <input type="date" id="period_start" name="period_start" value="{{ form_values.period_start }}">
+            <label for="period_end">Period end</label>
+            <input type="date" id="period_end" name="period_end" value="{{ form_values.period_end }}">
+            <p class="muted small">Research and script cover developments in this window. Leave both empty for no time window.</p>
+            <label for="external_ref">Reference</label>
+            <input type="text" id="external_ref" name="external_ref" maxlength="200" value="{{ form_values.external_ref }}" placeholder="e.g. weekly-ai-news-2026-W50">
+            <p class="muted small">Submitting the same reference again does not create a second episode.</p>
+          </details>
+
           <button type="submit">Queue Topic</button>
         </form>
       </section>

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import logging
 import re
@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 # overwriting each other. Only processes on the same OS kernel may share the file: inside
 # Docker that means inside the container, never a Windows tool reading the bind mount.
 BUSY_TIMEOUT_SECONDS = 30
-SCHEMA_VERSION = 1
-_COLUMNS = ("id", "episode_number", "status", "deleted", "created_at", "updated_at")
+SCHEMA_VERSION = 2
+_COLUMNS = ("id", "episode_number", "status", "deleted", "created_at", "updated_at", "external_ref")
+EXTERNAL_REF_MAX_LENGTH = 200
 _SELECT_TOPICS = f"SELECT {', '.join(_COLUMNS)}, body FROM topics"
 
 
@@ -125,8 +126,13 @@ def _migration_1_create_topics(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_2_add_external_ref(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE topics ADD COLUMN external_ref TEXT")
+    conn.execute("CREATE UNIQUE INDEX topics_external_ref ON topics (external_ref) WHERE external_ref IS NOT NULL")
+
+
 # Index n upgrades the schema from user_version n to n + 1. Append, never reorder.
-_MIGRATIONS = [_migration_1_create_topics]
+_MIGRATIONS = [_migration_1_create_topics, _migration_2_add_external_ref]
 
 
 def _import_yaml() -> None:
@@ -205,6 +211,7 @@ def _topic_row(topic: dict) -> tuple:
         int(bool(topic["deleted"])),
         str(topic["created_at"]),
         str(topic["updated_at"]),
+        topic.get("external_ref"),
         json.dumps(body, ensure_ascii=False, default=str),
         topic["id"],
     )
@@ -212,14 +219,14 @@ def _topic_row(topic: dict) -> tuple:
 
 def _insert_topic(conn: sqlite3.Connection, topic: dict) -> None:
     conn.execute(
-        "INSERT INTO topics (episode_number, status, deleted, created_at, updated_at, body, id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO topics (episode_number, status, deleted, created_at, updated_at, external_ref, body, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         _topic_row(topic),
     )
 
 
 def _save_topic(conn: sqlite3.Connection, topic: dict) -> None:
     conn.execute(
-        "UPDATE topics SET episode_number = ?, status = ?, deleted = ?, created_at = ?, updated_at = ?, body = ? WHERE id = ?",
+        "UPDATE topics SET episode_number = ?, status = ?, deleted = ?, created_at = ?, updated_at = ?, external_ref = ?, body = ? WHERE id = ?",
         _topic_row(topic),
     )
 
@@ -241,30 +248,85 @@ def get_topic(topic_id: str) -> dict | None:
     return topics[0] if topics else None
 
 
-def create_topic(prompt: str, overview: bool, deep_dive: bool, instructions: str = "", framing: str = "") -> dict:
+def create_topic(
+    prompt: str,
+    overview: bool,
+    deep_dive: bool,
+    instructions: str = "",
+    framing: str = "",
+    period_start: str = "",
+    period_end: str = "",
+    external_ref: str = "",
+) -> dict:
+    """Queue a new topic, or return the existing one when ``external_ref`` was already used.
+
+    A repeated ``external_ref`` creates nothing and never retries or changes the existing topic,
+    whatever its status, so a retried caller cannot queue the same episode twice.
+    """
     cleaned = prompt.strip()
     if not cleaned:
         raise ValueError("Prompt is required")
     if not overview and not deep_dive:
         raise ValueError("Select at least one episode variant")
+    period = _parse_period(period_start, period_end)
+    ref = _normalize_external_ref(external_ref)
     # Store the resolved id so a later change of the default framing does not reframe old topics.
     framing_id = load_framings().get(framing.strip()).id
 
     with _write() as conn:
+        if ref:
+            existing = _select_topics("WHERE external_ref = ?", (ref,), conn=conn)
+            if existing:
+                return existing[0]
         next_episode_number = conn.execute("SELECT COALESCE(MAX(episode_number), 0) + 1 FROM topics").fetchone()[0]
         user_inputs = {"instructions": instructions, "framing": framing_id}
-        normalized = _normalize_topic(_new_topic(cleaned, next_episode_number, overview, deep_dive, user_inputs))
+        new_topic = _new_topic(cleaned, next_episode_number, overview, deep_dive, user_inputs, period, ref)
+        normalized = _normalize_topic(new_topic)
         _insert_topic(conn, normalized)
     return normalized
 
 
-def _new_topic(cleaned: str, episode_number: int, overview: bool, deep_dive: bool, user_inputs: dict) -> dict:
+def _parse_period(start: str | None, end: str | None) -> dict | None:
+    start = (start or "").strip()
+    end = (end or "").strip()
+    if not start and not end:
+        return None
+    if not start or not end:
+        raise ValueError("Period needs both a start and an end date")
+    try:
+        start_date = date.fromisoformat(start)
+        end_date = date.fromisoformat(end)
+    except ValueError:
+        raise ValueError("Period dates must use the YYYY-MM-DD format") from None
+    if end_date < start_date:
+        raise ValueError("Period end must not be before its start")
+    return {"start": start_date.isoformat(), "end": end_date.isoformat()}
+
+
+def _normalize_external_ref(external_ref: str | None) -> str | None:
+    ref = (external_ref or "").strip()
+    if len(ref) > EXTERNAL_REF_MAX_LENGTH:
+        raise ValueError(f"External ref must be at most {EXTERNAL_REF_MAX_LENGTH} characters")
+    return ref or None
+
+
+def _new_topic(
+    cleaned: str,
+    episode_number: int,
+    overview: bool,
+    deep_dive: bool,
+    user_inputs: dict,
+    period: dict | None = None,
+    external_ref: str | None = None,
+) -> dict:
     return {
         "id": uuid.uuid4().hex[:10],
         "episode_number": episode_number,
         "slug": slugify(cleaned)[:80],
         "prompt": cleaned,
         "user_inputs": user_inputs,
+        "period": period,
+        "external_ref": external_ref,
         "status": "queued",
         "deleted": False,
         "created_at": utc_now_iso(),
@@ -458,6 +520,8 @@ def _normalize_topic(topic: dict) -> dict:
     topic = deepcopy(topic)
     topic["user_inputs"] = _normalize_user_inputs(topic.get("user_inputs"))
     topic.setdefault("episode_number", None)
+    topic.setdefault("period", None)
+    topic.setdefault("external_ref", None)
     topic.setdefault("status", "queued")
     topic.setdefault("deleted", False)
     topic.setdefault("created_at", utc_now_iso())

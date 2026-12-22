@@ -111,6 +111,9 @@ def _episode_description(topic: dict, variant_name: str) -> str:
         f"<p>Auto-generated {html.escape(variant_name.replace('_', ' '))} episode for: {html.escape(str(topic['prompt']))}</p>",
         f"<p>Framing: {html.escape(load_framings().label_for(topic))}</p>",
     ]
+    period = topic.get("period")
+    if period:
+        parts.append(f"<p>Period: {html.escape(period['start'])} to {html.escape(period['end'])}</p>")
     summary = _research_summary(research)
     if summary:
         parts.append(f"<p>{html.escape(summary)}</p>")

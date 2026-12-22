@@ -580,3 +580,59 @@ def test_index_hides_internal_debug_details_when_topics_are_rendered(tmp_path, m
     assert topic["slug"] not in body
     assert 'Publishing Status' not in body
     assert 'Static Listener Context' not in body
+
+
+def test_submit_route_stores_the_period_and_ignores_a_repeated_external_ref(tmp_path, monkeypatch):
+    runtime_dir = tmp_path / "runtime"
+    _write_runtime_fixture(runtime_dir)
+    monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
+
+    modules = _reload_modules()
+    app = _build_test_app(modules, monkeypatch)
+    client = app.test_client()
+    form = {
+        "prompt": "Weekly AI news",
+        "variant_overview": "on",
+        "period_start": "2026-12-09",
+        "period_end": "2026-12-16",
+        "external_ref": "weekly-ai-news-2026-W50",
+    }
+
+    try:
+        responses = [client.post("/submit", data=form, headers={"X-Requested-With": "XMLHttpRequest"}) for _ in range(2)]
+        fragment = client.get("/ui/topics").get_data(as_text=True)
+        state = modules["storage"].load_state()
+    finally:
+        app.config["WORKER"].stop()
+
+    assert [response.status_code for response in responses] == [204, 204]
+    assert len(state["topics"]) == 1
+    assert state["topics"][0]["period"] == {"start": "2026-12-09", "end": "2026-12-16"}
+    assert state["topics"][0]["external_ref"] == "weekly-ai-news-2026-W50"
+    assert "2026-12-09 to 2026-12-16" in fragment
+
+
+def test_submit_route_rejects_an_incomplete_period_and_keeps_the_form_values(tmp_path, monkeypatch):
+    runtime_dir = tmp_path / "runtime"
+    _write_runtime_fixture(runtime_dir)
+    monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
+
+    modules = _reload_modules()
+    app = _build_test_app(modules, monkeypatch)
+    client = app.test_client()
+
+    try:
+        response = client.post(
+            "/submit",
+            data={"prompt": "Half a window", "variant_overview": "on", "period_start": "2026-12-09", "external_ref": "keep-me"},
+        )
+        body = response.get_data(as_text=True)
+        state = modules["storage"].load_state()
+    finally:
+        app.config["WORKER"].stop()
+
+    assert response.status_code == 422
+    assert "Period needs both a start and an end date" in body
+    assert 'value="2026-12-09"' in body
+    assert 'value="keep-me"' in body
+    assert state["topics"] == []

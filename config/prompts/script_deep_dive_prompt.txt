@@ -2,6 +2,7 @@ Topic: {topic_prompt}
 Variant: {variant_label}
 Target duration minutes: {target_minutes}
 {instructions_block}
+{period_block}
 You are writing a narration-ready podcast script for a single speaker.
 Use the research notes below as your grounding. Do not use web search or external tools.
 

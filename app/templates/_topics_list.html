@@ -17,6 +17,15 @@
         <div class="topic-body">
           <div class="meta">{{ topic.created_at }}</div>
 
+          {% if topic.period %}
+            <section class="stage-card">
+              <div class="stage-header">
+                <strong>Period</strong>
+              </div>
+              <p class="stage-meta">{{ topic.period.start }} to {{ topic.period.end }}</p>
+            </section>
+          {% endif %}
+
           {% if topic.user_inputs.instructions %}
             <section class="stage-card">
               <div class="stage-header">

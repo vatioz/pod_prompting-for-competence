@@ -64,6 +64,9 @@ def create_app() -> Flask:
             "prompt": "",
             "instructions": "",
             "framing": load_framings().default.id,
+            "period_start": "",
+            "period_end": "",
+            "external_ref": "",
             "variant_overview": True,
             "variant_deep_dive": False,
         }
@@ -98,9 +101,21 @@ def create_app() -> Flask:
         deep_dive = request.form.get("variant_deep_dive") == "on"
         instructions = request.form.get("instructions", "")
         framing = request.form.get("framing", "")
+        period_start = request.form.get("period_start", "")
+        period_end = request.form.get("period_end", "")
+        external_ref = request.form.get("external_ref", "")
 
         try:
-            create_topic(prompt=prompt, overview=overview, deep_dive=deep_dive, instructions=instructions, framing=framing)
+            create_topic(
+                prompt=prompt,
+                overview=overview,
+                deep_dive=deep_dive,
+                instructions=instructions,
+                framing=framing,
+                period_start=period_start,
+                period_end=period_end,
+                external_ref=external_ref,
+            )
         except ValueError as exc:
             message = str(exc)
             if _wants_async_response():
@@ -111,6 +126,9 @@ def create_app() -> Flask:
                     "prompt": prompt,
                     "instructions": instructions,
                     "framing": framing,
+                    "period_start": period_start,
+                    "period_end": period_end,
+                    "external_ref": external_ref,
                     "variant_overview": overview,
                     "variant_deep_dive": deep_dive,
                 },

@@ -150,3 +150,26 @@ def test_spoken_text_drops_headings_and_markdown_but_keeps_paragraphs(markdown, 
 def test_script_validation_errors(text, message):
     with pytest.raises(ValueError, match=message):
         script_writer.validate_script_markdown(text)
+
+
+@pytest.mark.parametrize("module", [research, script_writer])
+def test_period_reaches_research_and_script_prompts(module, monkeypatch):
+    config.ensure_runtime_dirs()
+    topic = storage.create_topic("Weekly AI news", True, True, period_start="2026-12-09", period_end="2026-12-16")
+    captured = []
+
+    @contextmanager
+    def urlopen(req, timeout):
+        captured.append(json.loads(req.data)["input"])
+        yield io.BytesIO(json.dumps({"output_text": "response"}).encode())
+
+    monkeypatch.setattr(module.request, "urlopen", urlopen)
+    settings = {"endpoint": "https://example.com", "model": "test", "api_key": "fake"}
+    if module is research:
+        module._call_foundry_research(topic, settings)
+    else:
+        module._call_foundry_script(topic, "overview", "Research input", settings)
+        module._call_foundry_script(topic, "deep_dive", "Research input", settings)
+
+    assert captured
+    assert all("Cover developments from 2026-12-09 to 2026-12-16." in prompt for prompt in captured)

@@ -10,6 +10,7 @@ Your output will be used by a downstream LLM to write a spoken audio script. Kee
 </target_topic>
 
 {instructions_block}
+{period_block}
 
 LENS: {framing_label}
 {framing_research}

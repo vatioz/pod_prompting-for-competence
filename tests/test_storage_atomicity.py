@@ -125,7 +125,7 @@ def test_processes_other_than_the_app_need_an_initialized_database(fresh_db):
 
     db_path.parent.mkdir(parents=True)
     sqlite3.connect(db_path).close()
-    with pytest.raises(RuntimeError, match="schema version 0, expected 1"):
+    with pytest.raises(RuntimeError, match="schema version 0, expected 2"):
         storage.list_topics()
 
 
@@ -141,3 +141,101 @@ def test_init_db_refuses_a_newer_schema(fresh_db):
 def test_database_uses_wal_mode():
     with sqlite3.connect(storage.DB_PATH) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_period_is_validated_and_stored_on_the_topic():
+    assert storage.create_topic("no window", True, False)["period"] is None
+    assert storage.create_topic("blank window", True, False, period_start=" ", period_end="")["period"] is None
+    topic = storage.create_topic("window", True, False, period_start=" 2026-12-09", period_end="2026-12-16 ")
+    assert topic["period"] == {"start": "2026-12-09", "end": "2026-12-16"}
+    assert storage.get_topic(topic["id"])["period"] == topic["period"]
+
+    for start, end, message in [
+        ("2026-12-09", "", "needs both"),
+        ("", "2026-12-16", "needs both"),
+        ("12/09/2026", "2026-12-16", "YYYY-MM-DD"),
+        ("2026-12-16", "2026-12-09", "must not be before"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            storage.create_topic("bad window", True, False, period_start=start, period_end=end)
+    assert len(storage.load_state()["topics"]) == 3
+
+
+def test_repeating_an_external_ref_returns_the_existing_topic_whatever_its_state():
+    first = storage.create_topic("weekly", True, False, external_ref=" weekly-2026-W50 ")
+    assert first["external_ref"] == "weekly-2026-W50"
+    storage.update_topic(first["id"], lambda topic: topic.update(status="failed", last_error="boom"))
+
+    again = storage.create_topic("weekly, retried", True, True, period_start="2026-12-09", period_end="2026-12-16", external_ref="weekly-2026-W50")
+
+    assert again["id"] == first["id"]
+    assert again["status"] == "failed"
+    assert again["prompt"] == "weekly"
+    assert again["period"] is None
+
+    storage.unpublish_topic(first["id"])
+    assert storage.create_topic("weekly", True, False, external_ref="weekly-2026-W50")["id"] == first["id"]
+    assert [topic["id"] for topic in storage.load_state()["topics"]] == [first["id"]]
+
+
+def test_topics_without_an_external_ref_never_collide_and_the_ref_has_a_length_limit():
+    topics = [storage.create_topic(f"plain {n}", True, False, external_ref=ref) for n, ref in enumerate(["", "  ", None])]
+    assert [topic["external_ref"] for topic in topics] == [None, None, None]
+    assert len({topic["id"] for topic in topics}) == 3
+
+    with pytest.raises(ValueError, match="at most 200 characters"):
+        storage.create_topic("too long", True, False, external_ref="x" * 201)
+
+
+def test_unique_index_rejects_a_duplicate_external_ref_below_the_api():
+    topic = storage.create_topic("indexed", True, False, external_ref="once")
+    duplicate = {**storage._new_topic("other", 99, True, False, {}), "external_ref": "once"}
+    with pytest.raises(sqlite3.IntegrityError):
+        with storage._write() as conn:
+            storage._insert_topic(conn, storage._normalize_topic(duplicate))
+    assert [t["id"] for t in storage.load_state()["topics"]] == [topic["id"]]
+
+
+REF_WRITER = """
+import sys
+from app import storage
+
+print(storage.create_topic("racing", True, False, external_ref="same-job")["id"])
+"""
+
+
+def test_processes_racing_on_one_external_ref_create_a_single_topic():
+    writers = [
+        subprocess.Popen([sys.executable, "-c", REF_WRITER], cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for _ in range(4)
+    ]
+    ids = set()
+    for writer in writers:
+        stdout, stderr = writer.communicate(timeout=120)
+        assert writer.returncode == 0, stderr.decode()
+        ids.add(stdout.decode().strip())
+
+    topics = storage.load_state()["topics"]
+    assert [topic["id"] for topic in topics] == list(ids)
+
+
+def test_init_db_migrates_a_version_1_database_and_keeps_its_topics(fresh_db):
+    db_path, _ = fresh_db
+    db_path.parent.mkdir(parents=True)
+    with sqlite3.connect(db_path) as conn:
+        storage._migration_1_create_topics(conn)
+        conn.execute("PRAGMA user_version = 1")
+        conn.execute(
+            "INSERT INTO topics (id, episode_number, status, deleted, created_at, updated_at, body) "
+            "VALUES ('old', 1, 'queued', 0, '2026-06-01T00:00:00+00:00', '2026-06-01T00:00:00+00:00', "
+            "'{\"prompt\": \"Old\", \"slug\": \"old\"}')"
+        )
+    conn.close()
+
+    storage.init_db()
+
+    old = storage.get_topic("old")
+    assert old["prompt"] == "Old"
+    assert old["external_ref"] is None
+    assert storage.create_topic("new", True, False, external_ref="job-1")["episode_number"] == 2
+    assert storage.create_topic("new", True, False, external_ref="job-1")["episode_number"] == 2
