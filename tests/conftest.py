@@ -10,7 +10,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolated_runtime(tmp_path, monkeypatch):
     for name in (
-        "POD_CONFIG_PATH", "POD_TOPICS_PATH", "POD_GENERATED_DIR", "POD_PROMPTS_DIR",
+        "POD_CONFIG_PATH", "POD_DB_PATH", "POD_TOPICS_PATH", "POD_GENERATED_DIR", "POD_PROMPTS_DIR",
         "POD_RESEARCH_PROMPT_PATH", "POD_SCRIPT_OVERVIEW_PROMPT_PATH", "POD_SCRIPT_DEEP_DIVE_PROMPT_PATH",
         "POD_HOST", "POD_PORT", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT",
         "AZURE_OPENAI_DEPLOYMENT", "AZURE_OPENAI_MODEL", "AZURE_SPEECH_KEY",
@@ -24,6 +24,8 @@ def isolated_runtime(tmp_path, monkeypatch):
     )]
     for module in modules:
         importlib.reload(module)
+    # The app creates the database at startup; tests that skip create_app() need it too.
+    modules[2].init_db()
 
 
 @pytest.fixture(autouse=True)

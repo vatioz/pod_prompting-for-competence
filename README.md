@@ -26,7 +26,6 @@ Not implemented yet:
 
 - `app/` - Flask app, worker, pipeline stages, templates, and static assets
 - `config/` - seed configuration copied into the runtime directory on first startup, plus the prompt templates the app reads directly
-- `data/` - seed topic state copied into the runtime directory on first startup
 - `docs/architecture.md` - how the pipeline, state model, and publishing actually work
 - `scripts/run_app.py` - Waitress entrypoint
 - `tests/` - automated tests for the pipeline, UI, feed generation, and Azure publishing logic
@@ -43,16 +42,23 @@ The app keeps a clear split between committed seed files and live mutable runtim
 
 Committed seed files:
 - `config/podcast.yaml`
-- `data/topics.yaml`
 
 Live runtime files after startup:
 - `runtime/config/podcast.yaml`
-- `runtime/data/topics.yaml`
+- `runtime/data/topics.sqlite3` - topic state, a SQLite database created on startup
 - `runtime/generated/`
 - `runtime/publish/`
 
-On first startup, missing runtime files are seeded from `config/` and `data/`.
+On first startup, a missing `runtime/config/podcast.yaml` is seeded from `config/`.
 After that, change the files under `runtime/` for the active environment.
+
+Older versions kept topic state in `runtime/data/topics.yaml`. On the first start without a database, the app imports that file and renames it to `topics.yaml.imported`. Back up `runtime/data/` before upgrading. If the import fails, the app logs a warning and starts with an empty database, and the YAML stays in place.
+
+With Docker, only processes inside the container may open the database. Don't open `runtime/data/topics.sqlite3` with a Windows or macOS tool while the container runs, because SQLite's locking doesn't work across the Docker VM boundary. Inspect it from inside the container instead:
+
+```bash
+docker exec -it <container> python -m sqlite3 /data/data/topics.sqlite3
+```
 
 Prompt templates are not seeded. The app reads them from `config/prompts/` (inside the image when running in Docker), so prompt changes arrive with each deploy.
 
@@ -148,6 +154,7 @@ Copy `.env.example` to `.env` and fill in only what you actually use:
 | `POD_HOST` | optional, address the app binds to. Defaults to `127.0.0.1`. The Docker image sets `0.0.0.0` inside the container |
 | `POD_PORT` | optional, defaults to `6001` |
 | `POD_BIND_ADDRESS` | optional, Docker only. Host address the port is published on. Defaults to `127.0.0.1` |
+| `POD_DB_PATH` | optional, topic database file. Defaults to `<runtime>/data/topics.sqlite3` |
 
 The research and script stages also support endpoint/model fallbacks from environment variables if they are not set in YAML:
 - `AZURE_OPENAI_ENDPOINT`
@@ -217,7 +224,7 @@ python scripts\run_app.py
 ## Development notes
 
 - `runtime/`, generated outputs, and secrets in `.env` are intentionally not committed
-- if you change seed defaults in `config/podcast.yaml` or `data/`, existing runtime files are not overwritten automatically; prompt changes under `config/prompts/` take effect on the next start
+- if you change seed defaults in `config/podcast.yaml`, existing runtime files are not overwritten automatically; prompt changes under `config/prompts/` take effect on the next start
 - `config/research-profile.md` and `config/script-guidance.md` are reference notes, not read by the app; the live prompts are under `config/prompts/`
 - see [docs/architecture.md](docs/architecture.md) for the pipeline, state model, and deploy guardrails
 - see [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request

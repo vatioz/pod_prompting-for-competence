@@ -43,7 +43,6 @@ def _write_runtime_fixture(runtime_dir: Path, *, base_url: str, public_base_url:
         "# Listener Profile\n\n- technically literate software engineer\n",
         encoding="utf-8",
     )
-    (runtime_dir / "data" / "topics.yaml").write_text("topics: []\n", encoding="utf-8")
 
 
 def _reload_modules():

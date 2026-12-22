@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent.parent
 RUNTIME_DIR = Path(os.environ.get("POD_RUNTIME_DIR", str(BASE_DIR))).resolve()
 CONFIG_PATH = Path(os.environ.get("POD_CONFIG_PATH", str(RUNTIME_DIR / "config" / "podcast.yaml"))).resolve()
+DB_PATH = Path(os.environ.get("POD_DB_PATH", str(RUNTIME_DIR / "data" / "topics.sqlite3"))).resolve()
+# Legacy YAML topic state. The app imports it into DB_PATH once, when the database does not exist yet.
 TOPICS_PATH = Path(os.environ.get("POD_TOPICS_PATH", str(RUNTIME_DIR / "data" / "topics.yaml"))).resolve()
 GENERATED_DIR = Path(os.environ.get("POD_GENERATED_DIR", str(RUNTIME_DIR / "generated"))).resolve()
 GENERATED_AUDIO_DIR = GENERATED_DIR / "audio"
@@ -181,7 +183,7 @@ def get_bind_port() -> int:
 def ensure_runtime_dirs() -> None:
     for path in [
         CONFIG_PATH.parent,
-        TOPICS_PATH.parent,
+        DB_PATH.parent,
         GENERATED_DIR,
         GENERATED_AUDIO_DIR,
         GENERATED_SCRIPTS_DIR,
@@ -191,7 +193,6 @@ def ensure_runtime_dirs() -> None:
         path.mkdir(parents=True, exist_ok=True)
 
     _seed_if_missing(BASE_DIR / "config" / "podcast.yaml", CONFIG_PATH)
-    _seed_if_missing(BASE_DIR / "data" / "topics.yaml", TOPICS_PATH)
     _warn_about_ignored_runtime_prompts()
 
 

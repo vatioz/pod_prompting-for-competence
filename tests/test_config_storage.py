@@ -32,17 +32,6 @@ def test_prompt_nested_key_failure_preserves_cause():
     assert isinstance(exc.value.__cause__, KeyError)
 
 
-def test_missing_malformed_and_empty_state(tmp_path, monkeypatch):
-    path = tmp_path / "topics.yaml"
-    monkeypatch.setattr(storage, "TOPICS_PATH", path)
-    state = storage.load_state()
-    state["topics"].append({"id": "not-persisted"})
-    assert storage.load_state() == {"topics": []}
-    for contents in ("", "other: value\n", "topics: invalid\n"):
-        path.write_text(contents, encoding="utf-8")
-        assert storage.load_state()["topics"] == []
-
-
 def test_topic_lookup_order_deleted_and_missing_updates():
     first = storage.create_topic("first", True, False)
     second = storage.create_topic("second", True, False)
