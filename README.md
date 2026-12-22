@@ -134,6 +134,8 @@ To use your own prompts, copy that folder and point `POD_PROMPTS_DIR` at the cop
 
 The optional **Additional instructions** text on the submit form is stored as `user_inputs.instructions` and inserted into both the research and script prompts as `{instructions_block}`.
 
+The optional **Period** (start and end date, both or neither) is stored as `period` and inserted into the same prompts as `{period_block}`, for example "Cover developments from 2026-12-09 to 2026-12-16." The block is empty without a period. The period also shows in the topic details and the feed item description, not in the episode title. The optional **Reference** (`external_ref`) is an idempotency key: submitting a reference that already exists creates nothing and returns the existing topic, even when that topic failed (use Retry) or was unpublished.
+
 The **Framing** dropdown picks the angle a topic is covered from. The shipped framings are:
 - **Software engineering** (default) - mechanisms, tradeoffs, failure modes, and production realities
 - **General** - a well-read generalist's explanation for topics outside software
