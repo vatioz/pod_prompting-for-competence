@@ -190,3 +190,8 @@ def test_feed_escapes_quotes_in_url_attributes(tmp_path):
     topic = _published_topic(tmp_path)
     topic["variants"]["overview"]["publish"]["public_url"] = 'https://cdn.example.com/a"b&c.mp3'
     assert _render_item(tmp_path, topic).find("enclosure").attrib["url"] == 'https://cdn.example.com/a"b&c.mp3'
+
+def test_feed_description_shows_the_period(tmp_path):
+    topic = _published_topic(tmp_path)
+    topic["period"] = {"start": "2026-12-09", "end": "2026-12-16"}
+    assert "<p>Period: 2026-12-09 to 2026-12-16</p>" in _render_item(tmp_path, topic).findtext("description")

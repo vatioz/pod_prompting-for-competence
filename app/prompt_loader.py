@@ -9,7 +9,7 @@ from .storage import topic_date
 
 
 def shared_prompt_values(topic: dict) -> dict[str, str]:
-    """Placeholder values every stage prompt can use: the topic, the listener, the framing, and the user's instructions."""
+    """Placeholder values every stage prompt can use: the topic, the listener, the framing, the user's instructions and the time window."""
     framing = load_framings().for_topic(topic)
     framing_values = {
         "topic_prompt": str(topic["prompt"]).strip(),
@@ -19,6 +19,7 @@ def shared_prompt_values(topic: dict) -> dict[str, str]:
         **framing_values,
         "listener_profile": load_prompt_template(LISTENER_PROFILE_PROMPT_PATH).strip(),
         "instructions_block": _instructions_block(topic),
+        "period_block": _period_block(topic),
         "framing_label": framing.label,
         "framing_research": render_prompt_template(framing.research, framing_values),
         "framing_script": render_prompt_template(framing.script, framing_values),
@@ -30,6 +31,13 @@ def _instructions_block(topic: dict) -> str:
     if not instructions:
         return "Additional instructions from the listener: none"
     return f"Additional instructions from the listener:\n{instructions}"
+
+
+def _period_block(topic: dict) -> str:
+    period = topic.get("period")
+    if not period:
+        return ""
+    return f"Cover developments from {period['start']} to {period['end']}."
 
 
 def load_prompt_template(path: Path) -> str:

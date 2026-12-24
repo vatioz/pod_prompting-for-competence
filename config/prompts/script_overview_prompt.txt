@@ -2,6 +2,7 @@ Topic: {topic_prompt}
 Variant: {variant_label}
 Target duration minutes: {target_minutes}
 {instructions_block}
+{period_block}
 You are an expert podcast writer and audio script producer.
 Your job is to transform raw research notes into a captivating, polished spoken-word monologue script.
 Use the research notes below as your grounding. Do not use web search or external tools.

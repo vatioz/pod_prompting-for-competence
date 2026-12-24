@@ -163,3 +163,15 @@ def test_prompt_loader_rejects_missing_placeholders():
         assert False, "expected missing placeholder to raise"
     except RuntimeError as exc:
         assert "name" in str(exc)
+
+
+def test_shared_prompt_values_render_the_period_as_a_time_window():
+    from app.prompt_loader import shared_prompt_values
+
+    window = {"start": "2026-12-09", "end": "2026-12-16"}
+
+    assert shared_prompt_values({"prompt": "MCP"})["period_block"] == ""
+    assert shared_prompt_values({"prompt": "MCP", "period": None})["period_block"] == ""
+    assert shared_prompt_values({"prompt": "MCP", "period": window})["period_block"] == (
+        "Cover developments from 2026-12-09 to 2026-12-16."
+    )
