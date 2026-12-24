@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import importlib
 from pathlib import Path
 
@@ -612,7 +613,31 @@ def test_submit_route_stores_the_period_and_ignores_a_repeated_external_ref(tmp_
     assert "2026-12-09 to 2026-12-16" in fragment
 
 
-def test_submit_route_rejects_an_incomplete_period_and_keeps_the_form_values(tmp_path, monkeypatch):
+def test_submit_route_defaults_an_empty_period_end_to_today(tmp_path, monkeypatch):
+    runtime_dir = tmp_path / "runtime"
+    _write_runtime_fixture(runtime_dir)
+    monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
+
+    modules = _reload_modules()
+    app = _build_test_app(modules, monkeypatch)
+    client = app.test_client()
+    today = datetime.now().astimezone().date()
+
+    try:
+        response = client.post(
+            "/submit",
+            data={"prompt": "Since last week", "variant_overview": "on", "period_start": (today - timedelta(days=7)).isoformat()},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+        state = modules["storage"].load_state()
+    finally:
+        app.config["WORKER"].stop()
+
+    assert response.status_code == 204
+    assert state["topics"][0]["period"] == {"start": (today - timedelta(days=7)).isoformat(), "end": today.isoformat()}
+
+
+def test_submit_route_rejects_an_end_without_a_start_and_keeps_the_form_values(tmp_path, monkeypatch):
     runtime_dir = tmp_path / "runtime"
     _write_runtime_fixture(runtime_dir)
     monkeypatch.setenv("POD_RUNTIME_DIR", str(runtime_dir))
@@ -624,7 +649,7 @@ def test_submit_route_rejects_an_incomplete_period_and_keeps_the_form_values(tmp
     try:
         response = client.post(
             "/submit",
-            data={"prompt": "Half a window", "variant_overview": "on", "period_start": "2026-12-09", "external_ref": "keep-me"},
+            data={"prompt": "Half a window", "variant_overview": "on", "period_end": "2026-12-09", "external_ref": "keep-me"},
         )
         body = response.get_data(as_text=True)
         state = modules["storage"].load_state()

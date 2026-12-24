@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 import mimetypes
 from pathlib import Path
 
@@ -103,6 +104,9 @@ def create_app() -> Flask:
         framing = request.form.get("framing", "")
         period_start = request.form.get("period_start", "")
         period_end = request.form.get("period_end", "")
+        if period_start.strip() and not period_end.strip():
+            # Only the form defaults the end; create_topic keeps requiring both for other callers.
+            period_end = datetime.now().astimezone().date().isoformat()
         external_ref = request.form.get("external_ref", "")
 
         try:
