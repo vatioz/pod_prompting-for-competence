@@ -26,7 +26,7 @@ submit topic  ->  research  ->  script  ->  TTS  ->  publish
 
 The worker (`app/worker.py`) runs as a daemon thread. It polls every `worker.poll_seconds` and is woken immediately by an event after submit, retry, or a publish request. It processes one topic per iteration and loops without sleeping while work remains.
 
-Work means a topic or enabled variant in `queued` or `processing`, or a `generated` variant that should be published. A generated variant counts only when `publishing.auto_publish` is true or its publish stage is `requested`. With auto-publish off, the Publish button on the variant card posts to `/topics/<id>/variants/<name>/publish`, which sets that status and wakes the worker. Failed variants are not work. They wait until Retry queues them again.
+Work means a topic or enabled variant in `queued` or `processing`, or a `generated` variant that should be published. A generated variant counts only when `publishing.auto_publish` is true or its publish stage is `requested`. With auto-publish off, the Publish button on the variant card posts to `/topics/<id>/variants/<name>/publish`, which sets that status and wakes the worker. Failed variants are not work. They wait until Retry queues them again. A topic whose research failed is not work either, even though its variants are still queued, until Retry queues the research again.
 
 Run exactly one app process per runtime directory, because it runs the only worker. Two workers would claim the same queued topic. Other processes, such as the planned MCP server, may insert topics into the same database. The worker's wake event does not reach across processes, so it picks those topics up on its next poll, within `worker.poll_seconds`. See [Concurrent writes](#concurrent-writes).
 
