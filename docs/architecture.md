@@ -28,7 +28,11 @@ The worker (`app/worker.py`) runs as a daemon thread. It polls every `worker.pol
 
 Work means a topic or enabled variant in `queued` or `processing`, or a `generated` variant that should be published. A generated variant counts only when `publishing.auto_publish` is true or its publish stage is `requested`. With auto-publish off, the Publish button on the variant card posts to `/topics/<id>/variants/<name>/publish`, which sets that status and wakes the worker. Failed variants are not work. They wait until Retry queues them again.
 
-Run exactly one app process per runtime directory, because it runs the only worker. Two workers would claim the same queued topic. Other processes, such as the planned MCP server, may insert topics into the same database. The worker's wake event does not reach across processes, so it picks those topics up on its next poll, within `worker.poll_seconds`. See [Concurrent writes](#concurrent-writes).
+Run exactly one app process per runtime directory, because it runs the only worker. Two workers would claim the same queued topic. Other processes, such as the [MCP server](#mcp-server), may insert topics into the same database. The worker's wake event does not reach across processes, so it picks those topics up on its next poll, within `worker.poll_seconds`. See [Concurrent writes](#concurrent-writes).
+
+### MCP server
+
+`scripts/run_mcp.py` is a stdio MCP server (`app/mcp_server.py`, official MCP Python SDK) with one tool, `submit_topic`. An agent's MCP client starts it as `docker exec -i <container> python scripts/run_mcp.py`, so it runs inside the app's container next to the app and shares its runtime directory and database. It calls `create_topic()` directly, so it validates input exactly like the web form, except that `period` is required. It never runs the worker, creates the schema, or migrates. At startup it calls `check_db()` and loads the framing catalog, and exits with a message on stderr if either fails. Validation errors go back to the caller as tool errors.
 
 ## Pipeline stages
 

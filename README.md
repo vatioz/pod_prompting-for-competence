@@ -28,6 +28,7 @@ Not implemented yet:
 - `config/` - seed configuration copied into the runtime directory on first startup, plus the prompt templates the app reads directly
 - `docs/architecture.md` - how the pipeline, state model, and publishing actually work
 - `scripts/run_app.py` - Waitress entrypoint
+- `scripts/run_mcp.py` - stdio MCP server that lets agents queue topics (see [Queueing topics from an agent (MCP)](#queueing-topics-from-an-agent-mcp))
 - `tests/` - automated tests for the pipeline, UI, feed generation, and Azure publishing logic
 - `runtime/` - live mutable app state when running locally or in Docker; ignored by git
 
@@ -188,6 +189,29 @@ CI publishes an image to GitHub Container Registry after the tests pass on every
 - `ghcr.io/vatioz/pod_prompting-for-competence:sha-<7-char commit>` - one tag per commit, for pinned deployments and rollback
 
 To run a published image instead of building, point a compose file at the image and keep the same environment variables, port, and `/data` volume as `compose.yaml`. Pull requests are tested but not published.
+
+## Queueing topics from an agent (MCP)
+
+An MCP client, such as an agent started by Orca, can queue topics without the web form. `scripts/run_mcp.py` is a stdio MCP server with one tool:
+
+- `submit_topic(prompt, period, variants?, instructions?, framing?, external_ref?)` - `period` is required, as `{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`. `variants` is a list of `overview` and `deep_dive`, defaulting to `["overview"]`. The other arguments match the web form. It returns `{"topic_id", "status"}` once the topic is stored; it does not wait for the episode. Invalid arguments come back as a tool error with the same message the form shows.
+
+The server runs inside the app's container, because only processes in the container may open the database. Start the app first: the MCP server opens its database and exits with an error on stderr if the database is missing or at a different schema version. It never creates or migrates the database. The worker picks up a new topic on its next poll, within `worker.poll_seconds`.
+
+Register it in the agent's MCP client config with `docker exec -i` (no `-t`, which would corrupt the protocol stream). For the `compose.yaml` container, `pod-app`:
+
+```json
+{
+  "mcpServers": {
+    "prompting-for-competence": {
+      "command": "docker",
+      "args": ["exec", "-i", "pod-app", "python", "scripts/run_mcp.py"]
+    }
+  }
+}
+```
+
+Use your container's name from `docker ps` instead of `pod-app`, for example `pod-prod-app-1`. The MCP client starts and stops the process; nothing listens on a port. Pass `external_ref` from scheduled jobs, for example `weekly-ai-news-2026-W50`, so a retried call can't queue the same episode twice.
 
 ## Network exposure
 
