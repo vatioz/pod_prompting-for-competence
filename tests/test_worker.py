@@ -261,6 +261,28 @@ def test_generated_variants_wait_for_a_publish_request_without_spinning(pipeline
     assert calls == {"research": [topic["id"]], "script": ["overview", "deep_dive"], "audio": ["overview", "deep_dive"]}
 
 
+def test_failed_research_waits_for_retry_instead_of_rerunning_every_poll(pipeline, monkeypatch):
+    worker, calls, topic = pipeline
+    research = worker_module.generate_research_markdown
+    attempts = []
+
+    def fail(**kwargs):
+        attempts.append(kwargs["topic"]["id"])
+        raise RuntimeError("research unit failure")
+
+    monkeypatch.setattr(worker_module, "generate_research_markdown", fail)
+    with pytest.raises(RuntimeError, match="research unit failure"):
+        worker.process_once()
+    assert worker.process_once() is False
+    assert attempts == [topic["id"]]
+
+    monkeypatch.setattr(worker_module, "generate_research_markdown", research)
+    storage.retry_topic(topic["id"])
+    assert worker.process_once() is True
+    assert calls["research"] == [topic["id"]]
+    assert storage.get_topic(topic["id"])["status"] == "generated"
+
+
 def test_publish_request_does_not_rerun_a_failed_sibling(pipeline):
     worker, calls, topic = pipeline
     worker.process_once()

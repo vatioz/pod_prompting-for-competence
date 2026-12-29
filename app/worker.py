@@ -55,6 +55,9 @@ class DummyWorker:
         for topic in state["topics"]:
             if topic.get("deleted"):
                 continue
+            # Failed research leaves enabled variants queued; Retry resets research to queued.
+            if topic["research"]["status"] == "failed":
+                continue
             if topic["status"] in {"queued", "processing"} or any(
                 self._variant_needs_work(variant) for variant in topic["variants"].values()
             ):
