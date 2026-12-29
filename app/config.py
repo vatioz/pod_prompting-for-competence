@@ -180,6 +180,10 @@ def get_bind_port() -> int:
     return int(os.environ.get("POD_PORT", "6001"))
 
 
+def get_mcp_port() -> int:
+    return int(os.environ.get("POD_MCP_PORT", "6011"))
+
+
 def ensure_runtime_dirs() -> None:
     for path in [
         CONFIG_PATH.parent,

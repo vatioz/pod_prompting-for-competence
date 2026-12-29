@@ -27,8 +27,7 @@ Not implemented yet:
 - `app/` - Flask app, worker, pipeline stages, templates, and static assets
 - `config/` - seed configuration copied into the runtime directory on first startup, plus the prompt templates the app reads directly
 - `docs/architecture.md` - how the pipeline, state model, and publishing actually work
-- `scripts/run_app.py` - Waitress entrypoint
-- `scripts/run_mcp.py` - stdio MCP server that lets agents queue topics (see [Queueing topics from an agent (MCP)](#queueing-topics-from-an-agent-mcp))
+- `scripts/run_app.py` - Waitress entrypoint; also serves the MCP endpoint for agents (see [Queueing topics from an agent (MCP)](#queueing-topics-from-an-agent-mcp))
 - `tests/` - automated tests for the pipeline, UI, feed generation, and Azure publishing logic
 - `runtime/` - live mutable app state when running locally or in Docker; ignored by git
 
@@ -156,6 +155,7 @@ Copy `.env.example` to `.env` and fill in only what you actually use:
 | `AZURE_STORAGE_CONNECTION_STRING` | `publishing.target: azure_static` with `deploy_enabled: true` |
 | `POD_HOST` | optional, address the app binds to. Defaults to `127.0.0.1`. The Docker image sets `0.0.0.0` inside the container |
 | `POD_PORT` | optional, defaults to `6001` |
+| `POD_MCP_PORT` | optional, port of the MCP endpoint for agents. Defaults to `6011` |
 | `POD_BIND_ADDRESS` | optional, Docker only. Host address the port is published on. Defaults to `127.0.0.1` |
 | `POD_DB_PATH` | optional, topic database file. Defaults to `<runtime>/data/topics.sqlite3` |
 
@@ -175,7 +175,7 @@ The research and script stages also support endpoint/model fallbacks from enviro
 docker compose up --build app
 ```
 
-The app listens on port `6001`, published on the host's `127.0.0.1` only.
+The app listens on port `6001`, published on the host's `127.0.0.1` only. The [MCP endpoint](#queueing-topics-from-an-agent-mcp) listens on port `6011`, also on `127.0.0.1` only.
 With Docker, `./runtime` on the host is mounted as `/data` in the container.
 
 Open:
@@ -188,30 +188,30 @@ CI publishes an image to GitHub Container Registry after the tests pass on every
 - `ghcr.io/vatioz/pod_prompting-for-competence:main` - the latest `main`
 - `ghcr.io/vatioz/pod_prompting-for-competence:sha-<7-char commit>` - one tag per commit, for pinned deployments and rollback
 
-To run a published image instead of building, point a compose file at the image and keep the same environment variables, port, and `/data` volume as `compose.yaml`. Pull requests are tested but not published.
+To run a published image instead of building, point a compose file at the image and keep the same environment variables, ports, and `/data` volume as `compose.yaml`. Pull requests are tested but not published.
 
 ## Queueing topics from an agent (MCP)
 
-An MCP client, such as an agent started by Orca, can queue topics without the web form. `scripts/run_mcp.py` is a stdio MCP server with one tool:
+An MCP client, such as an agent started by Orca, can queue topics without the web form. The app serves an MCP endpoint (Streamable HTTP) at `http://127.0.0.1:6011/mcp` with one tool:
 
 - `submit_topic(prompt, period, variants?, instructions?, framing?, external_ref?)` - `period` is required, as `{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`. `variants` is a list of `overview` and `deep_dive`, defaulting to `["overview"]`. The other arguments match the web form. It returns `{"topic_id", "status"}` once the topic is stored; it does not wait for the episode. Invalid arguments come back as a tool error with the same message the form shows.
 
-The server runs inside the app's container, because only processes in the container may open the database. Start the app first: the MCP server opens its database and exits with an error on stderr if the database is missing or at a different schema version. It never creates or migrates the database. The worker picks up a new topic on its next poll, within `worker.poll_seconds`.
+The endpoint runs inside the app process, so the app must be running. A new topic wakes the worker right away, as a form submit does. Set the port with `POD_MCP_PORT` (default `6011`). It binds to the same address as the app (`POD_HOST`), and with Docker `compose.yaml` publishes it on the host's `127.0.0.1` only. It accepts only requests whose `Host` and `Origin` headers name `127.0.0.1`, `localhost` or `[::1]`.
 
-Register it in the agent's MCP client config with `docker exec -i` (no `-t`, which would corrupt the protocol stream). For the `compose.yaml` container, `pod-app`:
+Register it in the agent's MCP client config by URL:
 
 ```json
 {
   "mcpServers": {
     "prompting-for-competence": {
-      "command": "docker",
-      "args": ["exec", "-i", "pod-app", "python", "scripts/run_mcp.py"]
+      "type": "http",
+      "url": "http://127.0.0.1:6011/mcp"
     }
   }
 }
 ```
 
-Use your container's name from `docker ps` instead of `pod-app`, for example `pod-prod-app-1`. The MCP client starts and stops the process; nothing listens on a port. Pass `external_ref` from scheduled jobs, for example `weekly-ai-news-2026-W50`, so a retried call can't queue the same episode twice.
+Use the host port your instance publishes. The endpoint is stateless, so an app restart doesn't break the agent's connection. Pass `external_ref` from scheduled jobs, for example `weekly-ai-news-2026-W50`, so a retried call can't queue the same episode twice.
 
 ## Network exposure
 
@@ -220,6 +220,7 @@ The supported deployment is **localhost or a trusted private network**. The app 
 Defaults follow from that:
 - running `python scripts/run_app.py` binds to `127.0.0.1`
 - `compose.yaml` publishes port 6001 on the host's `127.0.0.1`. Inside the container the app binds `0.0.0.0`, which is how Docker's port mapping reaches it, so the published address is what decides exposure
+- `compose.yaml` publishes the MCP port 6011 on `127.0.0.1` whatever `POD_BIND_ADDRESS` says
 
 To reach the app from another device on a trusted network, opt in explicitly:
 - without Docker, set `POD_HOST` to the machine's private address

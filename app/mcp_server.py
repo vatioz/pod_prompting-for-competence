@@ -1,20 +1,32 @@
-"""MCP server that lets an agent queue topics in the app's database.
+"""MCP server that lets an agent queue topics. It runs inside the app process.
 
-It runs as its own stdio process inside the app's container and only inserts topics. The app's
-worker picks them up on its next poll, because its wake event does not reach other processes.
+`scripts/run_app.py` serves it over Streamable HTTP on its own port (`POD_MCP_PORT`), next to the
+Waitress web UI, because the MCP SDK's HTTP transport is ASGI. A submitted topic wakes the worker.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+import functools
+import threading
 from typing import Annotated, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
+import uvicorn
 
-from .framings import load_framings
-from .storage import EXTERNAL_REF_MAX_LENGTH, check_db, create_topic
+from .storage import EXTERNAL_REF_MAX_LENGTH, create_topic
 
 Variant = Literal["overview", "deep_dive"]
+
+# The endpoint has no authentication, so accept only loopback Host and Origin headers. Set them
+# explicitly: the SDK enables these checks only based on a host argument, and in Docker the app binds 0.0.0.0.
+LOOPBACK_ONLY = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*"],
+    allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
+)
 
 
 class Period(BaseModel):
@@ -25,12 +37,6 @@ class Period(BaseModel):
 class SubmittedTopic(BaseModel):
     topic_id: str
     status: Annotated[str, Field(description="Status of the topic now. A repeated external_ref returns the existing topic as it is.")]
-
-
-def check_ready() -> None:
-    """Fail before serving when the database or framing catalog can't be used."""
-    check_db()
-    load_framings()
 
 
 def submit_topic(
@@ -47,7 +53,7 @@ def submit_topic(
         Field(description=f"Optional idempotency key, at most {EXTERNAL_REF_MAX_LENGTH} characters. Repeating it returns the existing topic and queues nothing."),
     ] = "",
 ) -> SubmittedTopic:
-    """Queue a podcast episode topic. The app's worker starts it on its next poll.
+    """Queue a podcast episode topic. The app's worker starts on it right away.
 
     Fire and forget: the call returns once the topic is stored, not when the episode is ready.
     """
@@ -70,10 +76,30 @@ def submit_topic(
     return SubmittedTopic(topic_id=topic["id"], status=topic["status"])
 
 
-def build_server() -> MCPServer:
+def build_server(wake_worker: Callable[[], None]) -> MCPServer:
     server = MCPServer(
         name="prompting-for-competence",
         instructions="Queues podcast episode topics for the Prompting for Competence app.",
     )
-    server.tool()(submit_topic)
+
+    @functools.wraps(submit_topic)
+    def submit_and_wake(*args, **kwargs) -> SubmittedTopic:
+        result = submit_topic(*args, **kwargs)
+        wake_worker()
+        return result
+
+    server.tool()(submit_and_wake)
+    return server
+
+
+def start_http_server(wake_worker: Callable[[], None], *, host: str, port: int) -> uvicorn.Server:
+    """Serve the MCP endpoint at /mcp on a daemon thread. Set `should_exit` on the result to stop it."""
+    # Stateless, so an app restart doesn't leave the agent holding a dead session id.
+    asgi_app = build_server(wake_worker).streamable_http_app(
+        stateless_http=True,
+        json_response=True,
+        transport_security=LOOPBACK_ONLY,
+    )
+    server = uvicorn.Server(uvicorn.Config(asgi_app, host=host, port=port, log_level="warning"))
+    threading.Thread(target=server.run, name="pod-mcp", daemon=True).start()
     return server

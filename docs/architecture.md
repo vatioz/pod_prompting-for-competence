@@ -28,11 +28,11 @@ The worker (`app/worker.py`) runs as a daemon thread. It polls every `worker.pol
 
 Work means a topic or enabled variant in `queued` or `processing`, or a `generated` variant that should be published. A generated variant counts only when `publishing.auto_publish` is true or its publish stage is `requested`. With auto-publish off, the Publish button on the variant card posts to `/topics/<id>/variants/<name>/publish`, which sets that status and wakes the worker. Failed variants are not work. They wait until Retry queues them again. A topic whose research failed is not work either, even though its variants are still queued, until Retry queues the research again.
 
-Run exactly one app process per runtime directory, because it runs the only worker. Two workers would claim the same queued topic. Other processes, such as the [MCP server](#mcp-server), may insert topics into the same database. The worker's wake event does not reach across processes, so it picks those topics up on its next poll, within `worker.poll_seconds`. See [Concurrent writes](#concurrent-writes).
+Run exactly one app process per runtime directory, because it runs the only worker. Two workers would claim the same queued topic. See [Concurrent writes](#concurrent-writes).
 
 ### MCP server
 
-`scripts/run_mcp.py` is a stdio MCP server (`app/mcp_server.py`, official MCP Python SDK) with one tool, `submit_topic`. An agent's MCP client starts it as `docker exec -i <container> python scripts/run_mcp.py`, so it runs inside the app's container next to the app and shares its runtime directory and database. It calls `create_topic()` directly, so it validates input exactly like the web form, except that `period` is required. It never runs the worker, creates the schema, or migrates. At startup it calls `check_db()` and loads the framing catalog, and exits with a message on stderr if either fails. Validation errors go back to the caller as tool errors.
+`app/mcp_server.py` defines an MCP server (official MCP Python SDK) with one tool, `submit_topic`. `scripts/run_app.py` serves it in the app process over Streamable HTTP at `/mcp` on `POD_MCP_PORT`, next to Waitress. The SDK's HTTP transport is ASGI, so it runs on uvicorn in a daemon thread (`pod-mcp`). It is stateless with JSON responses, so an app restart doesn't leave an agent holding a dead session. The tool calls `create_topic()` directly, so it validates input exactly like the web form, except that `period` is required. After storing a topic it wakes the worker. Validation errors go back to the caller as tool errors. The endpoint has no authentication; it accepts only loopback `Host` and `Origin` headers, and `compose.yaml` publishes its port on `127.0.0.1` only.
 
 ## Pipeline stages
 
@@ -123,7 +123,7 @@ The schema version is `PRAGMA user_version`. `_MIGRATIONS` in `app/storage.py` h
 
 When the database does not exist yet and `runtime/data/topics.yaml` (`POD_TOPICS_PATH`) does, `init_db()` imports it in one transaction. The import runs the full legacy normalization, including episode numbers inferred from artifact names, then renames the file to `topics.yaml.imported` so it is never imported again. If the import fails, the app logs a warning, starts with an empty database, and leaves the YAML in place for manual recovery.
 
-Only processes on the same OS kernel may open the database. SQLite's WAL mode relies on shared memory and file locks that do not work between Windows and the Docker Desktop VM. With Docker, every process that touches the database runs inside the container, for example `docker exec -i <container> python scripts/run_mcp.py`. Never open the live file from a Windows tool through the bind mount. To inspect it, run `docker exec -it <container> python -m sqlite3 /data/data/topics.sqlite3`.
+Only processes on the same OS kernel may open the database. SQLite's WAL mode relies on shared memory and file locks that do not work between Windows and the Docker Desktop VM. With Docker, every process that touches the database runs inside the container. Never open the live file from a Windows tool through the bind mount. To inspect it, run `docker exec -it <container> python -m sqlite3 /data/data/topics.sqlite3`.
 
 Each topic holds `id`, `slug`, `prompt`, `status`, `deleted`, timestamps, `last_error`, `user_inputs`, `period`, `external_ref`, a `research` stage dict, and a `variants` dict. Each variant holds `enabled`, `status`, and separate `script`, `audio`, and `publish` stage dicts, each with its own `status` and `error`.
 
@@ -134,7 +134,7 @@ Topic status is derived from its variants via `recompute_topic_status()` rather 
 
 ### Concurrent writes
 
-Waitress request threads, the worker thread, and other processes all write the same database. Every write goes through `create_topic()` or `update_topic()` in `app/storage.py`, each in its own `BEGIN IMMEDIATE` transaction on a connection in WAL mode. SQLite lets one writer in at a time; the others wait up to `BUSY_TIMEOUT_SECONDS` (30 s) instead of overwriting each other. `create_topic()` assigns the next episode number inside its insert transaction, and the unique column backs that up. `update_topic()` reads, changes, and saves one row in one transaction, and changes `updated_at` only on that topic. If the updater raises, the transaction rolls back.
+Waitress request threads, the MCP server thread, and the worker thread all write the same database. Every write goes through `create_topic()` or `update_topic()` in `app/storage.py`, each in its own `BEGIN IMMEDIATE` transaction on a connection in WAL mode. SQLite lets one writer in at a time; the others wait up to `BUSY_TIMEOUT_SECONDS` (30 s) instead of overwriting each other. `create_topic()` assigns the next episode number inside its insert transaction, and the unique column backs that up. `update_topic()` reads, changes, and saves one row in one transaction, and changes `updated_at` only on that topic. If the updater raises, the transaction rolls back.
 
 The write transaction is never held during Foundry, speech, or Blob Storage calls. The worker saves before and after each stage, not during it. Publishing marks the variant's publish stage `processing`, rebuilds and deploys the bundle from a snapshot, then saves only that variant's outcome. A topic submitted during a slow upload survives.
 

@@ -176,11 +176,6 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
-def check_db() -> None:
-    """Fail unless the app has already created the database at this code's schema version."""
-    _connect().close()
-
-
 @contextmanager
 def _write():
     with closing(_connect()) as conn:
