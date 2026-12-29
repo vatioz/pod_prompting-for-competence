@@ -21,6 +21,7 @@ def isolated_runtime(tmp_path, monkeypatch):
     modules = [importlib.import_module(f"app.{name}") for name in (
         "config", "framings", "storage", "prompt_loader", "feedgen", "research", "script_writer",
         "tts_elevenlabs", "tts_azure_speech", "tts_dispatch", "azure_static_uploader", "publisher", "worker", "app",
+        "mcp_server",
     )]
     for module in modules:
         importlib.reload(module)
