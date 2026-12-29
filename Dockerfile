@@ -21,6 +21,6 @@ COPY README.md /app/README.md
 
 RUN mkdir -p /data
 
-EXPOSE 6001
+EXPOSE 6001 6011
 
 CMD ["python", "scripts/run_app.py"]

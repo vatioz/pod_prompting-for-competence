@@ -7,6 +7,7 @@ services:
       POD_RUNTIME_DIR: /data
       POD_HOST: 0.0.0.0
       POD_PORT: "6001"
+      POD_MCP_PORT: "6011"
       AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY}
       AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
@@ -15,6 +16,8 @@ services:
       # Published on the host's loopback only. The app has no authentication, so set
       # POD_BIND_ADDRESS in .env to a private interface address only on a trusted network.
       - "${POD_BIND_ADDRESS:-127.0.0.1}:6001:6001"
+      # The MCP endpoint for agents stays on loopback even when POD_BIND_ADDRESS changes.
+      - "127.0.0.1:6011:6011"
     volumes:
       - ./runtime:/data
     restart: unless-stopped

@@ -14,6 +14,7 @@ The supported deployment is **localhost or a trusted private network**. Remote a
 
 - `python scripts/run_app.py` binds to `127.0.0.1` (`POD_HOST`).
 - `compose.yaml` publishes port 6001 on the host's `127.0.0.1` (`POD_BIND_ADDRESS`). The container itself binds `0.0.0.0` so Docker's port mapping works, so the published address is what limits exposure.
+- The MCP endpoint for agents (`POD_MCP_PORT`, 6011) has the same lack of authentication. `compose.yaml` always publishes it on `127.0.0.1`, and it rejects requests whose `Host` or `Origin` header isn't loopback, which blocks DNS rebinding from a browser.
 
 Do not expose it directly to the internet, and do not set `POD_BIND_ADDRESS` or `POD_HOST` to `0.0.0.0`. Anyone who reaches it can spend your Azure OpenAI, Azure Speech, and ElevenLabs credits, and can trigger writes to your configured storage account.
 

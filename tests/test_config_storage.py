@@ -11,9 +11,11 @@ from app.prompt_loader import render_prompt_template
 def test_bind_settings_and_absolute_artwork(monkeypatch, tmp_path):
     assert config.get_bind_host() == "127.0.0.1"
     assert config.get_bind_port() == 6001
+    assert config.get_mcp_port() == 6011
     monkeypatch.setenv("POD_HOST", "127.0.0.1")
     monkeypatch.setenv("POD_PORT", "8080")
-    assert (config.get_bind_host(), config.get_bind_port()) == ("127.0.0.1", 8080)
+    monkeypatch.setenv("POD_MCP_PORT", "8090")
+    assert (config.get_bind_host(), config.get_bind_port(), config.get_mcp_port()) == ("127.0.0.1", 8080, 8090)
     monkeypatch.setenv("POD_PORT", "invalid")
     with pytest.raises(ValueError):
         config.get_bind_port()

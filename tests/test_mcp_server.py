@@ -1,21 +1,19 @@
 import asyncio
-import os
-from pathlib import Path
-import runpy
-import sqlite3
-import sys
+import json
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
 
 from mcp import Client
-from mcp.client.stdio import StdioServerParameters
-from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 import pytest
+import uvicorn
 
 from app import mcp_server, storage
 
-ROOT = Path(__file__).resolve().parent.parent
 WEEK = {"start": "2026-12-07", "end": "2026-12-13"}
-
 
 def submit(**arguments) -> mcp_server.SubmittedTopic:
     arguments["period"] = mcp_server.Period(**arguments.get("period", WEEK))
@@ -72,71 +70,60 @@ def test_invalid_arguments_return_the_validation_message_and_queue_nothing(argum
     assert storage.list_topics() == []
 
 
-def run_entrypoint(monkeypatch, *, root_in_path=True):
-    runs = []
-    monkeypatch.setattr(MCPServer, "run", lambda server, transport: runs.append((server, transport)))
-    paths = [path for path in sys.path if path != str(ROOT)]
-    monkeypatch.setattr(sys, "path", [str(ROOT), *paths] if root_in_path else paths)
-    with pytest.raises(SystemExit) as exit_info:
-        runpy.run_path(str(ROOT / "scripts" / "run_mcp.py"), run_name="__main__")
-    assert str(ROOT) in sys.path
-    return exit_info.value.code, runs
+def test_registered_tool_wakes_the_worker_only_after_storing_a_topic():
+    wakes = []
+    [tool] = mcp_server.build_server(lambda: wakes.append(True))._tool_manager.list_tools()
+    assert tool.name == "submit_topic"
+
+    result = tool.fn(prompt="AI news", period=mcp_server.Period(**WEEK))
+    assert storage.get_topic(result.topic_id)["status"] == "queued"
+    assert wakes == [True]
+
+    with pytest.raises(ToolError):
+        tool.fn(prompt=" ", period=mcp_server.Period(**WEEK))
+    assert wakes == [True]
 
 
-@pytest.mark.parametrize("root_in_path", [True, False])
-def test_entrypoint_serves_the_submit_tool_over_stdio(monkeypatch, capsys, root_in_path):
-    code, runs = run_entrypoint(monkeypatch, root_in_path=root_in_path)
-    assert code == 0
-    [(server, transport)] = runs
-    assert transport == "stdio"
-    assert [tool.name for tool in server._tool_manager.list_tools()] == ["submit_topic"]
-    assert capsys.readouterr().out == ""
+def test_http_server_runs_uvicorn_on_a_daemon_thread(monkeypatch):
+    ran = []
+    started = threading.Event()
+
+    def run(server):
+        ran.append((server, threading.current_thread()))
+        started.set()
+
+    monkeypatch.setattr(uvicorn.Server, "run", run)
+    server = mcp_server.start_http_server(lambda: None, host="0.0.0.0", port=4331)
+    assert started.wait(timeout=5)
+    [(ran_server, thread)] = ran
+    assert ran_server is server
+    assert (thread.name, thread.daemon) == ("pod-mcp", True)
+    assert (server.config.host, server.config.port) == ("0.0.0.0", 4331)
 
 
-def test_entrypoint_refuses_a_missing_database_without_creating_it(monkeypatch, capsys):
-    for suffix in ("", "-wal", "-shm"):
-        Path(f"{storage.DB_PATH}{suffix}").unlink(missing_ok=True)
-    code, runs = run_entrypoint(monkeypatch)
-    assert (code, runs) == (1, [])
-    output = capsys.readouterr()
-    assert output.out == ""
-    assert "is missing. Start the app first" in output.err
-    assert not storage.DB_PATH.exists()
-
-
-def test_entrypoint_refuses_a_database_at_another_schema_version(monkeypatch, capsys):
-    conn = sqlite3.connect(storage.DB_PATH)
-    conn.execute("PRAGMA user_version = 1")
-    conn.close()
-    code, runs = run_entrypoint(monkeypatch)
-    assert (code, runs) == (1, [])
-    assert f"schema version 1, expected {storage.SCHEMA_VERSION}" in capsys.readouterr().err
-    conn = sqlite3.connect(storage.DB_PATH)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
-    conn.close()
-
-
-def test_entrypoint_refuses_a_broken_framing_catalog(monkeypatch, capsys, tmp_path):
-    from app import framings
-
-    broken = tmp_path / "framings.yaml"
-    broken.write_text("framings: []\n", encoding="utf-8")
-    monkeypatch.setattr(framings, "FRAMINGS_PATH", broken)
-    code, runs = run_entrypoint(monkeypatch)
-    assert (code, runs) == (1, [])
-    assert capsys.readouterr().err.startswith("[mcp] ")
+def post_status(url: str, headers: dict) -> int:
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
+    request = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream", **headers,
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
 
 
 @pytest.mark.integration
-def test_stdio_server_queues_topics_and_reports_validation_errors():
-    params = StdioServerParameters(
-        command=sys.executable,
-        args=[str(ROOT / "scripts" / "run_mcp.py")],
-        env={"POD_RUNTIME_DIR": os.environ["POD_RUNTIME_DIR"]},
-    )
+def test_http_endpoint_queues_topics_wakes_the_worker_and_rejects_foreign_hosts():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    wakes = []
+    server = mcp_server.start_http_server(lambda: wakes.append(True), host="127.0.0.1", port=port)
+    url = f"http://127.0.0.1:{port}/mcp"
 
     async def session():
-        async with Client(params) as client:
+        async with Client(url) as client:
             tools = await client.list_tools()
             queued = await client.call_tool("submit_topic", {"prompt": "AI news", "period": WEEK, "external_ref": "w50"})
             repeated = await client.call_tool("submit_topic", {"prompt": "AI news", "period": WEEK, "external_ref": "w50"})
@@ -144,16 +131,31 @@ def test_stdio_server_queues_topics_and_reports_validation_errors():
             no_period = await client.call_tool("submit_topic", {"prompt": "AI news"})
             return tools, queued, repeated, invalid, no_period
 
-    tools, queued, repeated, invalid, no_period = asyncio.run(session())
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started:
+            assert time.monotonic() < deadline, "MCP server did not start"
+            time.sleep(0.05)
+        tools, queued, repeated, invalid, no_period = asyncio.run(session())
+        foreign_host = post_status(url, {"Host": "attacker.example"})
+        foreign_origin = post_status(url, {"Origin": "http://attacker.example"})
+    finally:
+        server.should_exit = True
+        for thread in threading.enumerate():
+            if thread.name == "pod-mcp":
+                thread.join(timeout=10)
+
     [tool] = tools.tools
     assert tool.name == "submit_topic"
     assert tool.input_schema["required"] == ["prompt", "period"]
     assert queued.is_error is False
-    assert repeated.structured_content == queued.structured_content
     assert queued.structured_content["status"] == "queued"
+    assert repeated.structured_content == queued.structured_content
     assert storage.get_topic(queued.structured_content["topic_id"])["period"] == WEEK
     assert invalid.is_error is True
     assert "Period end must not be before its start" in invalid.content[0].text
     assert no_period.is_error is True
     assert "period" in no_period.content[0].text
     assert len(storage.list_topics()) == 1
+    assert wakes == [True, True]
+    assert (foreign_host, foreign_origin) == (421, 403)
