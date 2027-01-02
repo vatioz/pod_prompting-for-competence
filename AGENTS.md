@@ -11,3 +11,7 @@ Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, 
 ### Domain docs
 
 Single-context: one `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Local run and review environment
+
+End-of-task review runs in the Docker `test` instance (`http://127.0.0.1:6002`), not a local `python scripts/run_app.py` process. See `docs/agents/local-run.md` before deploying for review, running a browser check, or stopping/rolling back.
