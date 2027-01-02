@@ -43,6 +43,16 @@
             {% if topic.research.error %}
               <p class="stage-error">{{ topic.research.error }}</p>
             {% endif %}
+            {% if topic.research_available %}
+              <details
+                class="artifact-preview"
+                data-artifact-key="{{ topic.id }}:research"
+                data-artifact-url="{{ url_for('api_topic_research', topic_id=topic.id) }}"
+              >
+                <summary class="artifact-summary">Inspect research notes</summary>
+                <div class="artifact-content" data-artifact-body></div>
+              </details>
+            {% endif %}
           </section>
 
           <div class="variant-list">
@@ -50,7 +60,12 @@
               {% if variant.enabled %}
                 <section class="stage-card variant-card">
                   <div class="stage-header">
-                    <strong>{{ variant_name.replace('_', ' ') }}</strong>
+                    <div class="stage-title-group">
+                      <strong>{{ variant_name.replace('_', ' ') }}</strong>
+                      {% if variant.audio_revision > 1 %}
+                        <span class="revision-badge">Rev {{ variant.audio_revision }}</span>
+                      {% endif %}
+                    </div>
                     <span class="status status-{{ variant.status|replace('_', '-') }}">{{ variant.status }}</span>
                   </div>
                   <div class="stage-grid">
@@ -78,10 +93,63 @@
                       <p class="stage-error">{{ variant.publish.error }}</p>
                     {% endif %}
                   </div>
-                  {% if manual_publish and variant.status == 'generated' and variant.publish.status != 'requested' %}
-                    <form class="variant-actions" method="post" action="{{ url_for('publish_variant_route', topic_id=topic.id, variant_name=variant_name) }}" data-async="true">
-                      <button type="submit">Publish</button>
-                    </form>
+                  {% if variant.audio_available %}
+                    <div class="audio-player">
+                      <audio
+                        controls
+                        preload="none"
+                        src="{{ url_for('variant_audio_route', topic_id=topic.id, variant_name=variant_name, r=variant.audio_revision) }}"
+                      ></audio>
+                    </div>
+                  {% endif %}
+                  {% if variant.script_available %}
+                    <details
+                      class="artifact-preview"
+                      data-artifact-key="{{ topic.id }}:{{ variant_name }}:script"
+                      data-artifact-url="{{ url_for('api_variant_script', topic_id=topic.id, variant_name=variant_name) }}"
+                    >
+                      <summary class="artifact-summary">Inspect script</summary>
+                      <div class="artifact-content" data-artifact-body></div>
+                    </details>
+                  {% endif %}
+                  {% if manual_publish and variant.status == 'generated' %}
+                    <p class="publish-hint">
+                      {% if variant.publish.status == 'requested' %}
+                        Publish queued — the public feed will update shortly.
+                      {% else %}
+                        Not in the public feed yet — review above, then click Publish.
+                      {% endif %}
+                    </p>
+                  {% endif %}
+                  {% set show_publish = manual_publish and variant.status == 'generated' and variant.publish.status != 'requested' %}
+                  {% if show_publish or variant.can_regenerate_script or variant.can_regenerate_audio %}
+                    <div class="variant-actions">
+                      {% if show_publish %}
+                        <form method="post" action="{{ url_for('publish_variant_route', topic_id=topic.id, variant_name=variant_name) }}" data-async="true">
+                          <button type="submit">Publish</button>
+                        </form>
+                      {% endif %}
+                      {% if variant.can_regenerate_script %}
+                        <form
+                          method="post"
+                          action="{{ url_for('regenerate_variant_stage_route', topic_id=topic.id, variant_name=variant_name, stage='script') }}"
+                          data-async="true"
+                          {% if variant.regenerate_script_confirm %}data-confirm="{{ variant.regenerate_script_confirm }}"{% endif %}
+                        >
+                          <button type="submit" class="secondary">Regenerate Script</button>
+                        </form>
+                      {% endif %}
+                      {% if variant.can_regenerate_audio %}
+                        <form
+                          method="post"
+                          action="{{ url_for('regenerate_variant_stage_route', topic_id=topic.id, variant_name=variant_name, stage='audio') }}"
+                          data-async="true"
+                          {% if variant.regenerate_audio_confirm %}data-confirm="{{ variant.regenerate_audio_confirm }}"{% endif %}
+                        >
+                          <button type="submit" class="secondary">Regenerate Audio</button>
+                        </form>
+                      {% endif %}
+                    </div>
                   {% endif %}
                 </section>
               {% endif %}

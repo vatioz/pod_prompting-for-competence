@@ -10,26 +10,32 @@ const source = fs.readFileSync(sourcePath, "utf8");
 const tick = () => new Promise(setImmediate);
 const ok = (html = "") => ({ ok: true, text: async () => html });
 
-function setup(t, { root = true, url = "/ui/topics", interval = "5", fetch } = {}) {
+function setup(t, { root = true, url = "/ui/topics", interval = "5", fetch, confirm = () => true, topicsHtml } = {}) {
+  const defaultTopics = `<details data-topic-id="a" open></details><details data-topic-id="b"></details>`;
   const dom = new JSDOM(`<section>
     <form action="/submit" method="post" data-async="true" data-reset-on-success="true">
       <input name="prompt" value="original">
     </form>
     ${root ? `<div id="topics-list" data-topics-url="${url}" data-refresh-interval-seconds="${interval}">
-      <details data-topic-id="a" open></details><details data-topic-id="b"></details>
+      ${topicsHtml !== undefined ? topicsHtml : defaultTopics}
     </div>` : ""}
   </section>`, { url: "https://example.com" });
   t.after(() => dom.window.close());
-  const calls = [], warnings = [], timers = [];
+  const calls = [], warnings = [], timers = [], confirms = [];
   let reloads = 0;
   const context = vm.createContext({
     document: dom.window.document,
+    Element: dom.window.Element,
     HTMLFormElement: dom.window.HTMLFormElement,
     FormData: dom.window.FormData,
     console: { warn: (error) => warnings.push(error.message) },
     window: {
       setInterval: (callback, milliseconds) => timers.push({ callback, milliseconds }),
       location: { reload: () => reloads++ },
+      confirm: (message) => {
+        confirms.push(message);
+        return confirm(message);
+      },
     },
     fetch: async (...args) => {
       calls.push(args);
@@ -40,7 +46,7 @@ function setup(t, { root = true, url = "/ui/topics", interval = "5", fetch } = {
   vm.runInContext(source, context, { filename: sourcePath });
   const form = dom.window.document.querySelector("form");
   return {
-    dom, form, calls, warnings, timers,
+    dom, form, calls, warnings, timers, confirms,
     get reloads() { return reloads; },
     submit(target = form) {
       const event = new dom.window.Event("submit", { bubbles: true, cancelable: true });
@@ -204,3 +210,117 @@ test("submit HTTP and transport errors warn and fall back to page reload", async
     assert.equal(app.reloads, 1);
   }
 });
+
+test("confirm prompt blocks cancelled submits and proceeds when accepted", async (t) => {
+  let allow = false;
+  const app = setup(t, {
+    confirm: () => allow,
+    fetch: async () => ok(),
+  });
+  app.form.dataset.confirm = "Regenerate live episode?";
+  assert.equal(app.submit(), true);
+  await tick();
+  assert.deepEqual(app.confirms, ["Regenerate live episode?"]);
+  assert.equal(app.calls.length, 0);
+
+  allow = true;
+  assert.equal(app.submit(), true);
+  await tick();
+  assert.equal(app.calls.length, 2);
+});
+
+test("artifact previews lazy-load on toggle, cache across refreshes, and reload after async submit", async (t) => {
+  let version = 1;
+  const fragment = () => `
+    <details data-topic-id="t1">
+      <details data-artifact-key="t1:research" data-artifact-url="/api/topics/t1/research">
+        <div data-artifact-body></div>
+      </details>
+      <details data-artifact-key="t1:missing" data-artifact-url="/api/topics/t1/missing">
+        <div data-artifact-body></div>
+      </details>
+      <details data-artifact-url="/api/topics/t1/unkeyed">
+        <div data-artifact-body></div>
+      </details>
+      <details data-artifact-url="/api/topics/t1/nobody"></details>
+    </details>
+  `;
+  const app = setup(t, {
+    topicsHtml: fragment(),
+    fetch: async (url) => {
+      if (url === "/api/topics/t1/research") return ok(`Research v${version}`);
+      if (url === "/api/topics/t1/unkeyed") return ok("Unkeyed text");
+      if (url === "/api/topics/t1/missing") return { ok: false, status: 404 };
+      if (url.endsWith("/submit")) return ok("");
+      return ok(fragment());
+    },
+  });
+
+  const research = app.dom.window.document.querySelector('[data-artifact-key="t1:research"]');
+  const missing = app.dom.window.document.querySelector('[data-artifact-key="t1:missing"]');
+  const unkeyed = app.dom.window.document.querySelector('[data-artifact-url="/api/topics/t1/unkeyed"]');
+  const nobody = app.dom.window.document.querySelector('[data-artifact-url="/api/topics/t1/nobody"]');
+  const topic = app.dom.window.document.querySelector('[data-topic-id="t1"]');
+
+  // Closed or non-artifact toggle events do nothing.
+  topic.open = true;
+  research.dispatchEvent(new app.dom.window.Event("toggle"));
+  nobody.open = true;
+  await tick();
+  assert.equal(app.calls.length, 0);
+
+  // Opening fetches and renders into a <pre>.
+  research.open = true;
+  await tick();
+  assert.equal(research.querySelector("pre.artifact-text").textContent, "Research v1");
+  assert.equal(app.calls.length, 1);
+
+  // Unkeyed preview loads without caching key.
+  unkeyed.open = true;
+  await tick();
+  assert.equal(unkeyed.querySelector("pre.artifact-text").textContent, "Unkeyed text");
+
+  // Periodic refresh keeps research preview open and reuses cache without refetching it.
+  await app.timers[0].callback();
+  await tick();
+  const refreshedResearch = app.dom.window.document.querySelector('[data-artifact-key="t1:research"]');
+  assert.equal(refreshedResearch.open, true);
+  assert.equal(refreshedResearch.querySelector("pre.artifact-text").textContent, "Research v1");
+  assert.equal(app.calls.filter(([url]) => url === "/api/topics/t1/research").length, 1);
+
+  // Failed artifact fetch shows fallback message and warns once.
+  const refreshedMissing = app.dom.window.document.querySelector('[data-artifact-key="t1:missing"]');
+  refreshedMissing.open = true;
+  await tick();
+  assert.equal(refreshedMissing.querySelector("[data-artifact-body]").textContent, "Unable to load artifact.");
+  assert.deepEqual(app.warnings, ["Failed to load artifact: 404"]);
+
+  // Async submit clears cache and reloads open artifact previews on forced refresh without duplicate fetch.
+  version = 2;
+  app.submit();
+  await tick();
+  await tick();
+  const reloadedResearch = app.dom.window.document.querySelector('[data-artifact-key="t1:research"]');
+  assert.equal(reloadedResearch.open, true);
+  assert.equal(reloadedResearch.querySelector("pre.artifact-text").textContent, "Research v2");
+  assert.equal(app.calls.filter(([url]) => url === "/api/topics/t1/research").length, 2);
+});
+
+test("periodic refresh pauses while audio is playing, but forced submit still refreshes", async (t) => {
+  const app = setup(t, {
+    topicsHtml: `<details data-topic-id="a" open><audio src="/topics/a/variants/overview/audio"></audio></details>`,
+    fetch: async (url) => ok(url.endsWith("/submit") ? "" : `<details data-topic-id="a"><p>refreshed</p></details>`),
+  });
+  const audio = app.dom.window.document.querySelector("audio");
+  Object.defineProperty(audio, "paused", { value: false, configurable: true });
+  Object.defineProperty(audio, "ended", { value: false, configurable: true });
+
+  await app.timers[0].callback();
+  assert.equal(app.calls.length, 0);
+
+  app.submit();
+  await tick();
+  assert.equal(app.calls.length, 2);
+  assert.equal(app.dom.window.document.getElementById("topics-list").textContent, "refreshed");
+});
+

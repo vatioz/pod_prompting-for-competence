@@ -11,7 +11,7 @@ from .config import (
 from .publisher import publish_topic_variant, rebuild_publish_outputs
 from .research import generate_research_markdown
 from .script_writer import generate_script_markdown
-from .storage import get_topic, load_state, recompute_topic_status, topic_artifact_stem, topic_variant_title, update_topic
+from .storage import get_topic, load_state, recompute_topic_status, topic_audio_filename, topic_variant_title, update_topic
 from .tts_dispatch import synthesize_script_to_mp3
 
 
@@ -216,7 +216,7 @@ class DummyWorker:
                 audio_stage["error"] = None
 
             topic = _update(topic_id, audio_start)
-            audio_path = GENERATED_AUDIO_DIR / f"{topic_artifact_stem(topic, variant_name)}.mp3"
+            audio_path = GENERATED_AUDIO_DIR / topic_audio_filename(topic, variant_name)
             try:
                 audio_meta = self._materialize_audio(script_path=script_path, variant_name=variant_name, target_mp3=audio_path)
             except Exception as exc:

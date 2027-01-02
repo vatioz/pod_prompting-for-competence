@@ -661,3 +661,59 @@ def test_submit_route_rejects_an_end_without_a_start_and_keeps_the_form_values(t
     assert 'value="2026-12-09"' in body
     assert 'value="keep-me"' in body
     assert state["topics"] == []
+
+
+def test_topics_fragment_renders_review_previews_audio_player_and_regeneration_controls(web_app):
+    app, modules = web_app
+    storage = modules["storage"]
+    config = modules["config"]
+    topic = storage.create_topic("Reviewable episode", True, False)
+
+    research_path = config.GENERATED_RESEARCH_DIR / f"{storage.topic_artifact_stem(topic)}.md"
+    script_path = config.GENERATED_SCRIPTS_DIR / f"{storage.topic_artifact_stem(topic, 'overview')}.md"
+    audio_path = config.GENERATED_AUDIO_DIR / f"{storage.topic_artifact_stem(topic, 'overview')}-r2.mp3"
+    research_path.write_text("# Research\nNotes", encoding="utf-8")
+    script_path.write_text("# Script\nText", encoding="utf-8")
+    audio_path.write_bytes(b"ID3-rev2")
+
+    def apply_generated(item: dict) -> None:
+        item["status"] = "generated"
+        item["research"].update(status="done", path=str(research_path))
+        overview = item["variants"]["overview"]
+        overview["status"] = "generated"
+        overview["audio_revision"] = 2
+        overview["script_path"] = str(script_path)
+        overview["audio_path"] = str(audio_path)
+        overview["script"].update(status="done", path=str(script_path))
+        overview["audio"].update(status="done", path=str(audio_path))
+        overview["publish"].update(status="queued")
+
+    storage.update_topic(topic["id"], apply_generated)
+
+    client = app.test_client()
+    draft_html = client.get("/ui/topics").get_data(as_text=True)
+    assert f'data-artifact-url="/api/topics/{topic["id"]}/research"' in draft_html
+    assert f'data-artifact-url="/api/topics/{topic["id"]}/variants/overview/script"' in draft_html
+    assert f'src="/topics/{topic["id"]}/variants/overview/audio?r=2"' in draft_html
+    assert '<span class="revision-badge">Rev 2</span>' in draft_html
+    assert "Not in the public feed yet" in draft_html
+    assert f'action="/topics/{topic["id"]}/variants/overview/regenerate/script"' in draft_html
+    assert f'action="/topics/{topic["id"]}/variants/overview/regenerate/audio"' in draft_html
+    assert "data-confirm=" not in draft_html
+
+    storage.update_topic(
+        topic["id"],
+        lambda item: (
+            item.update(status="published"),
+            item["variants"]["overview"].update(status="published"),
+            item["variants"]["overview"]["publish"].update(status="done"),
+        ),
+    )
+
+    published_manual = client.get("/ui/topics").get_data(as_text=True)
+    assert "It will leave the public feed until you click Publish again." in published_manual
+
+    app.config["APP_CONFIG"]["publishing"]["auto_publish"] = True
+    published_auto = client.get("/ui/topics").get_data(as_text=True)
+    assert "The updated episode will be republished to the feed automatically." in published_auto
+
