@@ -11,7 +11,9 @@ from .artifacts import (
     filter_topics,
     read_research_text,
     read_variant_script_text,
+    resolve_research_file,
     resolve_variant_audio_file,
+    resolve_variant_script_file,
     topic_summary,
 )
 from .config import GENERATED_AUDIO_DIR, GENERATED_FEED_PATH, GENERATED_IMAGES_DIR, ensure_runtime_dirs, load_config
@@ -74,8 +76,61 @@ def create_app() -> Flask:
     def _manual_publish() -> bool:
         return not config["publishing"]["auto_publish"]
 
+    def _enrich_topic_for_ui(topic: dict, *, manual_publish: bool) -> dict:
+        research = topic.get("research") or {}
+        research_done = research.get("status") == "done" and bool(research.get("path"))
+        research_busy = research.get("status") == "processing"
+        confirm_suffix = (
+            "It will leave the public feed until you click Publish again."
+            if manual_publish
+            else "The updated episode will be republished to the feed automatically."
+        )
+        ui_variants: dict[str, dict] = {}
+        for name in VALID_VARIANTS:
+            variant = topic["variants"][name]
+            script = variant.get("script") or {}
+            publish = variant.get("publish") or {}
+            audio_revision = int(variant.get("audio_revision") or 1)
+            is_live = variant.get("status") in {"published", "exported"} or publish.get("status") == "done"
+            busy = (
+                research_busy
+                or variant.get("status") in {"queued", "processing"}
+                or publish.get("status") in {"requested", "processing"}
+            )
+            script_done = script.get("status") == "done" and bool(script.get("path") or variant.get("script_path"))
+            ui_variants[name] = {
+                **variant,
+                "audio_revision": audio_revision,
+                "script_available": resolve_variant_script_file(topic, name) is not None,
+                "audio_available": resolve_variant_audio_file(topic, name) is not None,
+                "is_live_in_feed": is_live,
+                "can_regenerate_script": bool(variant.get("enabled") and not busy and research_done),
+                "can_regenerate_audio": bool(variant.get("enabled") and not busy and research_done and script_done),
+                "regenerate_script_confirm": (
+                    f"This variant is already in the feed. Regenerate script and audio? {confirm_suffix}"
+                    if is_live
+                    else ""
+                ),
+                "regenerate_audio_confirm": (
+                    f"This variant is already in the feed. Regenerate audio from the current script? {confirm_suffix}"
+                    if is_live
+                    else ""
+                ),
+            }
+        return {
+            **topic,
+            "research_available": resolve_research_file(topic) is not None,
+            "variants": ui_variants,
+        }
+
+    def _recent_topics_for_ui() -> tuple[list[dict], bool]:
+        manual_publish = _manual_publish()
+        topics = [_enrich_topic_for_ui(topic, manual_publish=manual_publish) for topic in _recent_topics()]
+        return topics, manual_publish
+
     def _topics_fragment_response():
-        return render_template("_topics_list.html", topics=_recent_topics(), manual_publish=_manual_publish())
+        topics, manual_publish = _recent_topics_for_ui()
+        return render_template("_topics_list.html", topics=topics, manual_publish=manual_publish)
 
     def _render_index(*, validation_error: str | None = None, form_values: dict | None = None, status_code: int = 200):
         defaults = {
@@ -90,14 +145,15 @@ def create_app() -> Flask:
         }
         if form_values:
             defaults.update(form_values)
+        topics, manual_publish = _recent_topics_for_ui()
         return (
             render_template(
                 "index.html",
                 config=config,
                 feed_url=public_feed_url(config),
                 poll_interval_seconds=POLL_INTERVAL_SECONDS,
-                topics=_recent_topics(),
-                manual_publish=_manual_publish(),
+                topics=topics,
+                manual_publish=manual_publish,
                 validation_error=validation_error,
                 form_values=defaults,
             ),
