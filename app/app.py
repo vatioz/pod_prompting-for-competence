@@ -6,10 +6,27 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, url_for
 
+from .artifacts import (
+    VALID_VARIANTS,
+    filter_topics,
+    read_research_text,
+    read_variant_script_text,
+    resolve_variant_audio_file,
+    topic_summary,
+)
 from .config import GENERATED_AUDIO_DIR, GENERATED_FEED_PATH, GENERATED_IMAGES_DIR, ensure_runtime_dirs, load_config
 from .framings import load_framings
 from .publisher import public_feed_url, rebuild_publish_outputs, rebuild_publish_outputs_and_maybe_deploy
-from .storage import create_topic, init_db, list_topics, request_publish, retry_topic, unpublish_topic
+from .storage import (
+    create_topic,
+    get_topic,
+    init_db,
+    list_topics,
+    regenerate_variant_stage,
+    request_publish,
+    retry_topic,
+    unpublish_topic,
+)
 from .worker import DummyWorker
 
 
@@ -166,6 +183,82 @@ def create_app() -> Flask:
         if _wants_async_response():
             return ("", 204)
         return redirect(url_for("index"))
+
+    @app.post("/topics/<topic_id>/variants/<variant_name>/regenerate/<stage>")
+    def regenerate_variant_stage_route(topic_id: str, variant_name: str, stage: str):
+        try:
+            updated = regenerate_variant_stage(topic_id, variant_name, stage)
+        except ValueError as exc:
+            abort(409, description=str(exc))
+        if not updated:
+            abort(404)
+        app.config["WORKER"].wake()
+        if _wants_async_response():
+            return ("", 204)
+        return redirect(url_for("index"))
+
+    def _active_topic(topic_id: str) -> dict | None:
+        topic = get_topic(topic_id)
+        if not topic or topic.get("deleted"):
+            return None
+        return topic
+
+    @app.get("/topics/<topic_id>/variants/<variant_name>/audio")
+    def variant_audio_route(topic_id: str, variant_name: str):
+        topic = _active_topic(topic_id)
+        if not topic:
+            abort(404)
+        file_path = resolve_variant_audio_file(topic, variant_name)
+        if not file_path:
+            abort(404)
+        return send_file(file_path, mimetype=_audio_mimetype(file_path))
+
+    @app.get("/api/topics")
+    def api_list_topics():
+        raw_limit = request.args.get("limit", "20")
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            return jsonify({"error": "limit must be an integer"}), 422
+        try:
+            topics = filter_topics(
+                framing=request.args.get("framing"),
+                status=request.args.get("status"),
+                external_ref=request.args.get("external_ref"),
+                limit=limit,
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 422
+        return jsonify({"topics": [topic_summary(topic) for topic in topics]})
+
+    @app.get("/api/topics/<topic_id>")
+    def api_get_topic(topic_id: str):
+        topic = _active_topic(topic_id)
+        if not topic:
+            return jsonify({"error": "Topic not found"}), 404
+        return jsonify(topic_summary(topic))
+
+    @app.get("/api/topics/<topic_id>/research")
+    def api_topic_research(topic_id: str):
+        topic = _active_topic(topic_id)
+        if not topic:
+            return jsonify({"error": "Topic not found"}), 404
+        text = read_research_text(topic)
+        if text is None:
+            return jsonify({"error": "Research artifact is not available"}), 404
+        return app.response_class(text, mimetype="text/markdown")
+
+    @app.get("/api/topics/<topic_id>/variants/<variant_name>/script")
+    def api_variant_script(topic_id: str, variant_name: str):
+        topic = _active_topic(topic_id)
+        if not topic:
+            return jsonify({"error": "Topic not found"}), 404
+        if variant_name not in VALID_VARIANTS:
+            return jsonify({"error": f"Unknown variant: {variant_name}"}), 404
+        text = read_variant_script_text(topic, variant_name)
+        if text is None:
+            return jsonify({"error": f"Script artifact for '{variant_name}' is not available"}), 404
+        return app.response_class(text, mimetype="text/markdown")
 
     @app.post("/topics/<topic_id>/unpublish")
     def unpublish_topic_route(topic_id: str):

@@ -1,4 +1,4 @@
-"""MCP server that lets an agent queue topics. It runs inside the app process.
+"""MCP server that lets an agent queue topics and read generated artifacts. It runs inside the app process.
 
 `scripts/run_app.py` serves it over Streamable HTTP on its own port (`POD_MCP_PORT`), next to the
 Waitress web UI, because the MCP SDK's HTTP transport is ASGI. A submitted topic wakes the worker.
@@ -16,9 +16,17 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 import uvicorn
 
-from .storage import EXTERNAL_REF_MAX_LENGTH, create_topic
+from .artifacts import (
+    MAX_TOPICS_LIMIT,
+    filter_topics,
+    read_research_text,
+    read_variant_script_text,
+    topic_summary,
+)
+from .storage import EXTERNAL_REF_MAX_LENGTH, create_topic, get_topic as load_topic
 
 Variant = Literal["overview", "deep_dive"]
+ArtifactKind = Literal["research", "script"]
 
 # The endpoint has no authentication, so accept only loopback Host and Origin headers. Set them
 # explicitly: the SDK enables these checks only based on a host argument, and in Docker the app binds 0.0.0.0.
@@ -37,6 +45,69 @@ class Period(BaseModel):
 class SubmittedTopic(BaseModel):
     topic_id: str
     status: Annotated[str, Field(description="Status of the topic now. A repeated external_ref returns the existing topic as it is.")]
+
+
+class ResearchSummary(BaseModel):
+    status: str
+    available: bool
+    url: str | None = None
+
+
+class ScriptSummary(BaseModel):
+    status: str
+    available: bool
+    model: str | None = None
+    url: str | None = None
+
+
+class AudioSummary(BaseModel):
+    status: str
+    available: bool
+    duration_seconds: float | None = None
+    url: str | None = None
+
+
+class PublishSummary(BaseModel):
+    status: str
+    public_url: str | None = None
+    completed_at: str | None = None
+
+
+class VariantSummary(BaseModel):
+    enabled: bool
+    status: str
+    published_title: str | None = None
+    audio_revision: int
+    script: ScriptSummary
+    audio: AudioSummary
+    publish: PublishSummary
+
+
+class TopicSummary(BaseModel):
+    id: str
+    episode_number: int
+    episode_label: str
+    prompt: str
+    framing: str
+    instructions: str
+    period: Period | None = None
+    external_ref: str | None = None
+    status: str
+    created_at: str
+    updated_at: str
+    research: ResearchSummary
+    variants: dict[Variant, VariantSummary]
+
+
+class TopicList(BaseModel):
+    topics: list[TopicSummary]
+
+
+class ArtifactContent(BaseModel):
+    topic_id: str
+    artifact: ArtifactKind
+    variant: Variant | None = None
+    content: str
 
 
 def submit_topic(
@@ -76,10 +147,59 @@ def submit_topic(
     return SubmittedTopic(topic_id=topic["id"], status=topic["status"])
 
 
+def _require_active_topic(topic_id: str) -> dict:
+    topic = load_topic(topic_id)
+    if not topic or topic.get("deleted"):
+        raise ToolError(f"Topic not found: {topic_id}")
+    return topic
+
+
+def list_topics(
+    framing: Annotated[str, Field(description="Optional framing id filter, for example 'news'.")] = "",
+    status: Annotated[str, Field(description="Optional topic status filter, for example 'published' or 'generated'.")] = "",
+    external_ref: Annotated[str, Field(description="Optional exact external_ref filter.")] = "",
+    limit: Annotated[int, Field(description=f"Maximum number of recent topics to return (1..{MAX_TOPICS_LIMIT}).")] = 20,
+) -> TopicList:
+    """List recent non-deleted topics with stage status and artifact availability."""
+    try:
+        topics = filter_topics(framing=framing, status=status, external_ref=external_ref, limit=limit)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    return TopicList(topics=[TopicSummary.model_validate(topic_summary(topic)) for topic in topics])
+
+
+def get_topic(
+    topic_id: Annotated[str, Field(description="The topic id to inspect.")],
+) -> TopicSummary:
+    """Fetch metadata, stage status, and artifact availability for one topic."""
+    return TopicSummary.model_validate(topic_summary(_require_active_topic(topic_id)))
+
+
+def get_artifact(
+    topic_id: Annotated[str, Field(description="The topic id that owns the artifact.")],
+    artifact: Annotated[ArtifactKind, Field(description="Which artifact to read: 'research' or 'script'.")],
+    variant: Annotated[Variant | None, Field(description="Required when artifact is 'script': 'overview' or 'deep_dive'.")] = None,
+) -> ArtifactContent:
+    """Read the generated research notes or variant script markdown for a topic."""
+    topic = _require_active_topic(topic_id)
+    if artifact == "research":
+        content = read_research_text(topic)
+        if content is None:
+            raise ToolError("Research artifact is not available")
+        return ArtifactContent(topic_id=topic_id, artifact="research", content=content)
+
+    if variant is None:
+        raise ToolError("variant is required when artifact is 'script'")
+    content = read_variant_script_text(topic, variant)
+    if content is None:
+        raise ToolError(f"Script artifact for '{variant}' is not available")
+    return ArtifactContent(topic_id=topic_id, artifact="script", variant=variant, content=content)
+
+
 def build_server(wake_worker: Callable[[], None]) -> MCPServer:
     server = MCPServer(
         name="prompting-for-competence",
-        instructions="Queues podcast episode topics for the Prompting for Competence app.",
+        instructions="Queues podcast episode topics and reads prior topic metadata and research/script artifacts for the Prompting for Competence app.",
     )
 
     @functools.wraps(submit_topic)
@@ -89,6 +209,9 @@ def build_server(wake_worker: Callable[[], None]) -> MCPServer:
         return result
 
     server.tool()(submit_and_wake)
+    server.tool()(list_topics)
+    server.tool()(get_topic)
+    server.tool()(get_artifact)
     return server
 
 
