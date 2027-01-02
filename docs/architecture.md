@@ -32,7 +32,7 @@ Run exactly one app process per runtime directory, because it runs the only work
 
 ### MCP server
 
-`app/mcp_server.py` defines an MCP server (official MCP Python SDK) with one tool, `submit_topic`. `scripts/run_app.py` serves it in the app process over Streamable HTTP at `/mcp` on `POD_MCP_PORT`, next to Waitress. The SDK's HTTP transport is ASGI, so it runs on uvicorn in a daemon thread (`pod-mcp`). It is stateless with JSON responses, so an app restart doesn't leave an agent holding a dead session. The tool calls `create_topic()` directly, so it validates input exactly like the web form, except that `period` is required. After storing a topic it wakes the worker. Validation errors go back to the caller as tool errors. The endpoint has no authentication; it accepts only loopback `Host` and `Origin` headers, and `compose.yaml` publishes its port on `127.0.0.1` only.
+`app/mcp_server.py` defines an MCP server (official MCP Python SDK) with four tools: `submit_topic` for queueing work, plus read-only `list_topics`, `get_topic`, and `get_artifact` backed by `app/artifacts.py` so agents can inspect prior research notes and scripts. `scripts/run_app.py` serves it in the app process over Streamable HTTP at `/mcp` on `POD_MCP_PORT`, next to Waitress. The SDK's HTTP transport is ASGI, so it runs on uvicorn in a daemon thread (`pod-mcp`). It is stateless with JSON responses, so an app restart doesn't leave an agent holding a dead session. `submit_topic` calls `create_topic()` directly, so it validates input exactly like the web form, except that `period` is required. After storing a topic it wakes the worker. Validation errors go back to the caller as tool errors. The endpoint has no authentication; it accepts only loopback `Host` and `Origin` headers, and `compose.yaml` publishes its port on `127.0.0.1` only.
 
 ## Pipeline stages
 
@@ -109,7 +109,7 @@ Each item's `<description>` is HTML. It starts with the variant and topic prompt
 
 - **Root delete guard** — stale-file cleanup at the root of `$web` is refused unless `publishing.azure_allow_root_delete` is explicitly set. Normally you set `publishing.azure_path_prefix` so deletion is scoped to that prefix.
 - **Prefix/URL consistency** — `publishing.public_base_url` must end with the same path as `azure_path_prefix`, so generated feed URLs cannot silently point somewhere other than where files were uploaded.
-- **Cache headers** — `feed.xml` is uploaded `no-cache, no-store, must-revalidate`; MP3s get `max-age=31536000, immutable`. Audio filenames are content-stable, the feed is not.
+- **Cache headers** — `feed.xml` is uploaded `no-cache, no-store, must-revalidate`; MP3s get `max-age=31536000, immutable`. Each variant tracks `audio_revision` (initial files use `<stem>.mp3`, regenerated audio writes `<stem>-r2.mp3`, `<stem>-r3.mp3`, ...), so replaced episodes get new immutable URLs and stale-file cleanup removes old revisions on deploy.
 
 Credentials come only from a connection string in the env var named by `publishing.azure_connection_string_env`. Any `azure_credential_mode` other than `connection_string` is rejected.
 
@@ -140,9 +140,16 @@ The write transaction is never held during Foundry, speech, or Blob Storage call
 
 New code that changes topic state should do the same: call `update_topic()` with a function that only edits the topic dict, and make network calls between updates. The updater must not write topics itself; a second write from inside it waits on its own transaction until the busy timeout fails it.
 
-### Resumability
+### Resumability and stage regeneration
 
-Stage state is what makes retry cheap. On retry, the worker checks whether each stage is already `done` **and** its artifact still exists on disk; if so, that stage is skipped. A failed TTS call therefore does not re-run research or script generation, and does not re-spend tokens.
+Stage state is what makes retry and stage regeneration cheap. On retry, the worker checks whether each stage is already `done` **and** its artifact still exists on disk; if so, that stage is skipped. A failed TTS call therefore does not re-run research or script generation, and does not re-spend tokens.
+
+`regenerate_variant_stage()` in `app/storage.py` uses the same mechanism for a single variant without touching its sibling variant:
+
+- `stage="audio"` resets `audio` and `publish` to `queued` and clears audio metadata while keeping `research` and `script` intact.
+- `stage="script"` resets `script`, `audio`, and `publish` to `queued` and clears script/audio metadata while keeping `research` intact.
+- When the variant already produced audio or was published, `audio_revision` increments so the new MP3 uses a fresh filename (`-r2.mp3`, `-r3.mp3`, ...) instead of colliding with immutable caches.
+- After regeneration finishes, publishing follows `publishing.auto_publish`: automatic republish when enabled, or waiting in `generated` for manual Publish when disabled (while immediately rebuilding the feed so a previously published variant leaves the public feed until re-approved).
 
 ## Configuration
 
@@ -156,11 +163,11 @@ Endpoint and model settings fall back to `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_
 
 `config/research-profile.md` and `config/script-guidance.md` are human-authored reference notes describing editorial intent. They are not read by application code; the live prompts are the files under `config/prompts/`.
 
-## Web UI
+## Web UI and HTTP API
 
-Server-rendered Jinja templates with a small amount of vanilla JS. `app/static/app.js` polls `GET /ui/topics` on an interval and swaps in a re-rendered `_topics_list.html` fragment, so the topic list updates without a full page reload.
+Server-rendered Jinja templates with a small amount of vanilla JS. `app/static/app.js` polls `GET /ui/topics` on an interval and swaps in a re-rendered `_topics_list.html` fragment, so the topic list updates without a full page reload. Polling pauses automatically while an inline `<audio>` preview is playing (forced refreshes on form submission still run), and open topic cards and lazy-loaded research/script previews stay open across refreshes. Regenerating a variant that is already in the feed prompts for confirmation via `data-confirm`.
 
-Requests carrying `X-Requested-With: XMLHttpRequest` get `204`/`422` responses instead of redirects, which lets submit and retry work without navigation.
+Requests carrying `X-Requested-With: XMLHttpRequest` get `204`/`422` responses instead of redirects, which lets submit, retry, publish, and stage regeneration work without navigation.
 
 | Route | Purpose |
 |---|---|
@@ -169,6 +176,13 @@ Requests carrying `X-Requested-With: XMLHttpRequest` get `204`/`422` responses i
 | `POST /submit` | Queue a topic |
 | `POST /topics/<id>/retry` | Reset failed stages and re-run |
 | `POST /topics/<id>/unpublish` | Mark deleted and rebuild the feed |
+| `POST /topics/<id>/variants/<name>/publish` | Queue a generated variant for publishing (manual-publish mode) |
+| `POST /topics/<id>/variants/<name>/regenerate/<stage>` | Re-queue `script` (script + audio) or `audio` (audio only) for one variant |
+| `GET /topics/<id>/variants/<name>/audio` | Stream a variant's generated MP3 for in-UI review |
+| `GET /api/topics` | Read-only JSON topic summaries with filters (`limit`, `framing`, `status`, `q`, `external_ref`, `include_deleted`) |
+| `GET /api/topics/<id>` | Read-only JSON summary for one topic |
+| `GET /api/topics/<id>/research` | Read-only research Markdown (`text/markdown`, or JSON with `?format=json` / `Accept: application/json`) |
+| `GET /api/topics/<id>/variants/<name>/script` | Read-only variant script Markdown (`text/markdown`, or JSON with `?format=json` / `Accept: application/json`) |
 | `GET /feed.xml` | RSS feed |
 | `GET /audio/<file>` | Generated MP3 |
 | `GET /images/<file>` | Show artwork |

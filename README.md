@@ -11,13 +11,14 @@ Built on Flask with file-backed state — no database, no queue broker. Bring yo
 ## Current implementation status
 
 Implemented:
-- topic queue and recent-topic UI
+- topic queue and recent-topic UI with inline research/script previews, audio playback, and stage-level regeneration
 - research generation with Azure OpenAI / Azure Foundry Responses API plus web search
 - script generation from prompt templates
 - MP3 synthesis with Azure Speech, real-time for short scripts and batch synthesis for long ones
 - MP3 synthesis with ElevenLabs
 - publish bundle rebuilds under the runtime directory
 - optional Azure Static Website upload with stale-file cleanup scoped to a configured prefix
+- read-only HTTP and MCP APIs for browsing topics and retrieving generated research and script Markdown
 
 Not implemented yet:
 - Azure OpenAI TTS (`tts.provider: azure_openai`)
@@ -27,7 +28,7 @@ Not implemented yet:
 - `app/` - Flask app, worker, pipeline stages, templates, and static assets
 - `config/` - seed configuration copied into the runtime directory on first startup, plus the prompt templates the app reads directly
 - `docs/architecture.md` - how the pipeline, state model, and publishing actually work
-- `scripts/run_app.py` - Waitress entrypoint; also serves the MCP endpoint for agents (see [Queueing topics from an agent (MCP)](#queueing-topics-from-an-agent-mcp))
+- `scripts/run_app.py` - Waitress entrypoint; also serves the MCP endpoint for agents (see [Queueing topics and reading artifacts (MCP and HTTP API)](#queueing-topics-and-reading-artifacts-mcp-and-http-api))
 - `tests/` - automated tests for the pipeline, UI, feed generation, and Azure publishing logic
 - `runtime/` - live mutable app state when running locally or in Docker; ignored by git
 
@@ -96,7 +97,8 @@ Important:
 - cost and public effects differ by step. Generating an episode always spends your Azure OpenAI and speech or ElevenLabs credits. Publishing makes it visible in the feed, and with `deploy_enabled: true` it uploads to Azure Storage
 - the seed config is safe by default: `auto_publish: false` and `deploy_enabled: false`, with the app-hosted target
 - `publishing.auto_publish: true` means a generated episode will immediately enter the publishing step
-- with `publishing.auto_publish: false`, a generated variant waits in the `generated` state. Its card shows a Publish button, and clicking it queues that variant for publishing
+- with `publishing.auto_publish: false`, a generated variant waits in the `generated` state. Expand the topic card to inspect research notes, read the script, listen via the inline audio player, optionally regenerate script or audio without redoing research, and click Publish when ready
+- regenerating a variant that is already in the feed asks for confirmation, follows `publishing.auto_publish`, and writes a versioned audio filename (`-r2.mp3`, `-r3.mp3`, ...) so immutable-cached static hosts and podcast clients pick up the replaced audio
 - if `publishing.target` is `azure_static` and `publishing.deploy_enabled` is true, the app needs `AZURE_STORAGE_CONNECTION_STRING`
 - deploying **deletes** remote files under `publishing.azure_path_prefix` that are not part of the current bundle, so the published site matches local state — always set a prefix, and never point it at a container holding unrelated content
 - for local-only work, the easiest path is to switch to an app-hosted target or set `publishing.deploy_enabled: false`
@@ -175,7 +177,7 @@ The research and script stages also support endpoint/model fallbacks from enviro
 docker compose up --build app
 ```
 
-The app listens on port `6001`, published on the host's `127.0.0.1` only. The [MCP endpoint](#queueing-topics-from-an-agent-mcp) listens on port `6011`, also on `127.0.0.1` only.
+The app listens on port `6001`, published on the host's `127.0.0.1` only. The [MCP endpoint](#queueing-topics-and-reading-artifacts-mcp-and-http-api) listens on port `6011`, also on `127.0.0.1` only.
 With Docker, `./runtime` on the host is mounted as `/data` in the container.
 
 Open:
@@ -190,11 +192,21 @@ CI publishes an image to GitHub Container Registry after the tests pass on every
 
 To run a published image instead of building, point a compose file at the image and keep the same environment variables, ports, and `/data` volume as `compose.yaml`. Pull requests are tested but not published.
 
-## Queueing topics from an agent (MCP)
+## Queueing topics and reading artifacts (MCP and HTTP API)
 
-An MCP client, such as an agent started by Orca, can queue topics without the web form. The app serves an MCP endpoint (Streamable HTTP) at `http://127.0.0.1:6011/mcp` with one tool:
+An MCP client, such as an agent started by Orca, can queue topics and inspect generated research or scripts without the web form. The app serves an MCP endpoint (Streamable HTTP) at `http://127.0.0.1:6011/mcp` with four tools:
 
 - `submit_topic(prompt, period, variants?, instructions?, framing?, external_ref?)` - `period` is required, as `{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`. `variants` is a list of `overview` and `deep_dive`, defaulting to `["overview"]`. The other arguments match the web form. It returns `{"topic_id", "status"}` once the topic is stored; it does not wait for the episode. Invalid arguments come back as a tool error with the same message the form shows.
+- `list_topics(limit?, framing?, status?, query?, external_ref?, include_deleted?)` - lists stored topic summaries (newest first) with stage statuses, `audio_revision`, and artifact availability flags.
+- `get_topic(topic_id?, external_ref?)` - returns the summary for one topic by `topic_id` or `external_ref`.
+- `get_artifact(topic_id, artifact, variant?)` - returns the generated Markdown content for `artifact="research"` or `artifact="script"` (with `variant="overview"` or `"deep_dive"`).
+
+The same read-only metadata and artifacts are available over HTTP on the web app port (`POD_PORT`, default `6001`):
+
+- `GET /api/topics` — JSON list of topics (supports `limit`, `framing`, `status`, `q`, `external_ref`, `include_deleted`)
+- `GET /api/topics/<topic_id>` — JSON summary for one topic
+- `GET /api/topics/<topic_id>/research` — raw Markdown (`text/markdown`), or JSON when `?format=json` / `Accept: application/json`
+- `GET /api/topics/<topic_id>/variants/<variant>/script` — raw Markdown (`text/markdown`), or JSON when `?format=json` / `Accept: application/json`
 
 The endpoint runs inside the app process, so the app must be running. A new topic wakes the worker right away, as a form submit does. Set the port with `POD_MCP_PORT` (default `6011`). It binds to the same address as the app (`POD_HOST`), and with Docker `compose.yaml` publishes it on the host's `127.0.0.1` only. It accepts only requests whose `Host` and `Origin` headers name `127.0.0.1`, `localhost` or `[::1]`.
 
