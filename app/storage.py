@@ -82,6 +82,15 @@ def topic_artifact_stem(topic: dict, variant_name: str | None = None) -> str:
     return f"{prefix}-{variant_name}-{topic['id']}" if variant_name else f"{prefix}-{topic['id']}"
 
 
+def topic_audio_filename(topic: dict, variant_name: str) -> str:
+    stem = topic_artifact_stem(topic, variant_name)
+    variant = (topic.get("variants") or {}).get(variant_name) or {}
+    revision = _coerce_audio_revision(variant.get("audio_revision"))
+    if revision <= 1:
+        return f"{stem}.mp3"
+    return f"{stem}-r{revision}.mp3"
+
+
 def init_db() -> None:
     """Create or migrate the topic database, then import ``topics.yaml`` once.
 
@@ -494,6 +503,46 @@ def request_publish(topic_id: str, variant_name: str) -> dict | None:
     return update_topic(topic_id, apply)
 
 
+def regenerate_variant_stage(topic_id: str, variant_name: str, stage: str) -> dict | None:
+    """Requeue one variant from 'script' or 'audio' without rerunning upstream stages or the sibling variant."""
+    if variant_name not in {"overview", "deep_dive"}:
+        raise ValueError(f"Unknown variant: {variant_name}")
+    if stage not in {"script", "audio"}:
+        raise ValueError(f"Unsupported regeneration stage: {stage}")
+
+    def apply(topic: dict) -> None:
+        if topic.get("deleted"):
+            raise ValueError("Cannot regenerate an unpublished topic")
+        research = topic.get("research") or {}
+        variant = topic["variants"].get(variant_name)
+        if not variant or not variant.get("enabled"):
+            raise ValueError(f"Variant is not enabled: {variant_name}")
+        publish = variant.get("publish") or {}
+        if (
+            research.get("status") == "processing"
+            or variant.get("status") in {"queued", "processing"}
+            or publish.get("status") in {"requested", "processing"}
+        ):
+            raise ValueError("Cannot regenerate while this variant is queued or processing")
+        if research.get("status") != "done" or not research.get("path"):
+            raise ValueError("Research must finish before regenerating a variant")
+        script = variant.get("script") or {}
+        if stage == "audio" and (script.get("status") != "done" or not (script.get("path") or variant.get("script_path"))):
+            raise ValueError("Script must finish before regenerating audio")
+
+        has_audio = bool(variant.get("audio_path") or (variant.get("audio") or {}).get("path"))
+        was_published = variant.get("status") in {"published", "exported"} or publish.get("status") == "done"
+        if has_audio or was_published:
+            variant["audio_revision"] = _coerce_audio_revision(variant.get("audio_revision")) + 1
+
+        topic["last_error"] = None
+        _retry_reset_variant_from_stage(variant, stage=stage)
+        variant["published_at"] = None
+        topic["status"] = "queued"
+
+    return update_topic(topic_id, apply)
+
+
 def recompute_topic_status(topic: dict) -> str:
     if (topic.get("research") or {}).get("status") == "failed":
         return "failed"
@@ -591,6 +640,14 @@ def _coerce_episode_number(value) -> int | None:
     return number if number > 0 else None
 
 
+def _coerce_audio_revision(value) -> int:
+    try:
+        revision = int(value)
+    except (TypeError, ValueError):
+        return 1
+    return revision if revision > 0 else 1
+
+
 def _topic_episode_number_candidates(topic: dict) -> list[int]:
     candidates: list[int] = []
 
@@ -679,6 +736,7 @@ def _normalize_variant(variant: dict | None) -> dict:
     normalized = {
         "enabled": enabled,
         "status": status,
+        "audio_revision": _coerce_audio_revision(variant.get("audio_revision")),
         "script_path": script["path"],
         "audio_path": audio["path"],
         "published_title": variant.get("published_title"),
